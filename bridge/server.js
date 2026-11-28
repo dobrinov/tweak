@@ -5,15 +5,15 @@ import { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveProject } from "./project.js";
-import { runBatch } from "./agent.js";
+import { runBatch, runRetouch } from "./agent.js";
 import { saveScreenshot, reveal } from "./files.js";
 
 export const DEFAULT_PORT = 47321;
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 // Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
 const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 
-export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch } = {}) {
+export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch, retouch = runRetouch } = {}) {
   const wss = new WebSocketServer({
     host: "127.0.0.1",
     port,
@@ -73,6 +73,16 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
               },
             });
             for (const c of comments) running.set(c.id, runner);
+            break;
+          }
+          case "retouch": {
+            mkdirSync(ASK_FOLDER, { recursive: true });
+            log(`retouch: ${msg.instruction}`);
+            retouch({
+              folder: ASK_FOLDER,
+              request: { url: msg.url, html: msg.html, instruction: msg.instruction },
+              onDone: (res) => reply(res.ok ? { type: "retouched", ops: res.ops, summary: res.summary } : { type: "error", message: res.reason }),
+            });
             break;
           }
           case "saveScreenshot": {

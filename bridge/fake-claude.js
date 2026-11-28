@@ -5,6 +5,18 @@ const prompt = process.argv[process.argv.indexOf("-p") + 1] || "";
 const found = [...prompt.matchAll(/<comment id="([^"]+)" mode="(\w+)">/g)].map((m) => ({ id: m[1], mode: m[2] }));
 const line = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 
+if (prompt.includes("temporary and only in their tab")) {
+  // Retouch: one JSON result, no tools.
+  const tools = process.argv[process.argv.indexOf("--tools") + 1];
+  line({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    structured_output: { summary: `Greeted Maya (tools: "${tools}").`, ops: [{ selector: "h1", action: "setText", value: "Good morning, Maya" }] },
+  });
+  process.exit(0);
+}
+
 const tools = process.argv[process.argv.indexOf("--tools") + 1];
 line({ type: "system", subtype: "init", cwd: process.cwd(), tools });
 line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: `${process.cwd()}/index.html` } }] } });

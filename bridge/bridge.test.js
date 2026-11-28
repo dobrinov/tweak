@@ -170,3 +170,25 @@ test("screenshots are saved with safe, unique names and only those can be reveal
     delete process.env.TWEAK_SAVE_DIR;
   }
 });
+
+test("retouch returns DOM operations from a run with no tools", async () => {
+  const wss = await startServer({ port: 0, log: () => {}, retouch: (opts) => runRetouchFake(opts) });
+  const ws = new WebSocket(`ws://127.0.0.1:${wss.address().port}`);
+  const res = await new Promise((resolve) =>
+    ws.on("message", (raw) => {
+      const msg = JSON.parse(raw);
+      if (msg.type === "hello") ws.send(JSON.stringify({ id: 7, type: "retouch", url: "http://x/", html: "<header><h1>Good morning</h1></header>", instruction: "Greet Maya" }));
+      if (msg.replyTo === 7) resolve(msg);
+    }),
+  );
+  assert.equal(res.type, "retouched");
+  assert.deepEqual(res.ops, [{ selector: "h1", action: "setText", value: "Good morning, Maya" }]);
+  assert.match(res.summary, /tools: ""/);
+  ws.close();
+  wss.close();
+});
+
+async function runRetouchFake(opts) {
+  const { runRetouch } = await import("./agent.js");
+  return runRetouch({ ...opts, claudeBin: fake });
+}

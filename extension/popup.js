@@ -196,6 +196,7 @@ function shortcutsView() {
     ["Add to batch", "↵"],
     ["Send all drafts", "⌘↵"],
     ["Screenshot", "S"],
+    ["Retouch the page", "R"],
     ["Hold to see before", "B"],
     ["Show resolved", "H"],
     ["Close", "Esc"],

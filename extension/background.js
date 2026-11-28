@@ -291,6 +291,11 @@ async function handle(msg, sender) {
       await updateComment(msg.id, msg.which === "before" ? { hasBefore: true, beforeRect: msg.rect } : { hasAfter: true, afterRect: msg.rect });
       return { ok: true };
     }
+    case "retouch": {
+      if (!connected) return { ok: false, error: "Retouch needs your agent. Start the bridge with npm run bridge." };
+      const res = await request({ type: "retouch", url: msg.url, html: msg.html, instruction: msg.instruction }, 180000);
+      return res.type === "retouched" ? { ok: true, ops: res.ops, summary: res.summary } : { ok: false, error: res.message };
+    }
     case "captureViewport": {
       if (sender.tab?.windowId == null) return { ok: false };
       try {

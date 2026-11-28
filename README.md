@@ -5,7 +5,7 @@ Comment on a web page and send the comments to Claude Code running on your machi
 - Design: https://claude.ai/artifact/UFmGMhCky7pFKxjb1g4G5c
 - Build spec: https://claude.ai/artifact/4byo2U59xK5g4YUWbLBQio
 
-Built so far: Edit and Ask comments, the toolbar popup, before/after, and screenshots. Retouch comes next (see the build order in the spec).
+Built so far: Edit and Ask comments, the toolbar popup, before/after, screenshots and Retouch. Build it, History search and Settings come next (see the build order in the spec).
 
 ## Try it
 
@@ -37,6 +37,8 @@ The toolbar icon opens the popup: the project for this site (switch to **No proj
 Before/after: when you add an Edit draft, Tweak takes a picture of the element. When the agent is done and the page shows the change (your dev server reloads it, or you click **Reload** in the toast), it takes the after picture. Open a finished comment to flip between **Before** and **After**, or hold **B** on the page to lay the before pictures over it.
 
 Screenshots: press **S** (or the camera on the toolbar). Pick **Area** (drag), **Element** (hover, **↑**/**↓** for parent/child, click) or the **whole page** (scrolled and stitched; fixed headers appear once). **Frame** puts it in a browser window. It's saved to your Desktop by the bridge (to Downloads if the bridge isn't running); the card that appears can copy it or show it in Finder.
+
+Retouch: press **R** (or **Retouch** in the screenshot bar), pick an element and say how it should look, e.g. "greet Maya, zero overdue". The agent returns page changes (no tools, no code access) and Tweak applies them to this tab only — handy before a screenshot. Undo one from its teal pin, **Reset** all from the toolbar, hold **B** to see the page without them; a reload drops them. Inserted HTML is cleaned: no scripts, event handlers or `javascript:` links.
 
 Pins: orange outline = draft (amber for Ask), blue = working (hover for progress and Stop), amber = answered, red = failed (Retry), green = resolved (shown briefly, then hidden; **H** shows them).
 

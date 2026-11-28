@@ -183,3 +183,94 @@ export function runBatch({ folder, comments, onEvent, hasCode = true, claudeBin 
     },
   };
 }
+
+// ---- Retouch ------------------------------------------------------------------
+// Temporary page changes: the agent gets no tools and returns DOM operations,
+// which the extension applies to the open tab only.
+
+const RETOUCH_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["ops", "summary"],
+  properties: {
+    summary: { type: "string" },
+    ops: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["action", "selector"],
+        properties: {
+          selector: { type: "string" },
+          action: { type: "string", enum: ["setText", "setHTML", "setAttribute", "setStyle", "hide", "remove", "insertHTML"] },
+          name: { type: "string" },
+          value: { type: "string" },
+          position: { type: "string", enum: ["beforebegin", "afterbegin", "beforeend", "afterend"] },
+        },
+      },
+    },
+  },
+};
+
+const MAX_RETOUCH_HTML = 30000;
+
+export function buildRetouchPrompt({ url, html, instruction }) {
+  const trimmed = (html || "").length > MAX_RETOUCH_HTML;
+  return [
+    "The user wants to change how part of a web page looks in their browser tab, for example before taking a screenshot. The change is temporary and only in their tab; no code is changed.",
+    "Return DOM operations that make the change. Each operation has a CSS `selector` relative to the target element below (use \":scope\" for the target itself) and an `action`:",
+    "- setText: replace the element's text with `value`",
+    "- setHTML: replace the element's contents with the HTML in `value`",
+    "- setAttribute: set attribute `name` to `value`",
+    "- setStyle: set CSS property `name` (kebab-case) to `value`",
+    "- hide: hide the element",
+    "- remove: remove the element",
+    "- insertHTML: insert the HTML in `value` at `position` (beforebegin, afterbegin, beforeend, afterend)",
+    "Prefer setText and setStyle. Keep the page's existing structure and classes so it still looks native. Never add scripts or event handlers.",
+    "Also return a one-sentence `summary` of what you changed, written to the user.",
+    "",
+    `Page: ${url}`,
+    `Target element HTML${trimmed ? " (trimmed)" : ""}:`,
+    (html || "").slice(0, MAX_RETOUCH_HTML),
+    "",
+    `Change: ${instruction}`,
+  ].join("\n");
+}
+
+export function runRetouch({ folder, request, onDone, claudeBin = process.env.TWEAK_CLAUDE_BIN || "claude" }) {
+  const args = [
+    "-p",
+    buildRetouchPrompt(request),
+    "--output-format",
+    "json",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--json-schema",
+    JSON.stringify(RETOUCH_SCHEMA),
+  ];
+  const child = spawn(claudeBin, args, { cwd: folder, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  let err = "";
+  let finished = false;
+  const finish = (res) => {
+    if (!finished) {
+      finished = true;
+      onDone(res);
+    }
+  };
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
+  child.on("error", (e) => finish({ ok: false, reason: `Could not start the agent: ${e.message}` }));
+  child.on("close", (code) => {
+    let event = null;
+    try {
+      event = JSON.parse(out.trim().split("\n").pop());
+    } catch {}
+    const result = event && !event.is_error ? parseResult(event) : null;
+    if (result && Array.isArray(result.ops)) return finish({ ok: true, ops: result.ops, summary: result.summary || "" });
+    const last = err.trim().split("\n").pop();
+    finish({ ok: false, reason: `The agent didn't return changes${code ? ` (exit ${code})` : ""}${last ? `: ${last}` : ""}.` });
+  });
+  return { stop: () => child.kill("SIGTERM") };
+}

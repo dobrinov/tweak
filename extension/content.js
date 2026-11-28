@@ -16,6 +16,8 @@
     comments: new Map(), // id -> comment
     composer: null, // {el, selector, rect}
     shooting: null, // {kind: "element"|"area", frame, target, stack, drag}
+    retouchPick: false, // the next picked element gets a Retouch box instead of a comment box
+    retouches: [], // {id, selector, instruction, summary, ops, undo: [fn], status, reason, count}
   };
 
   let host, root, ui;
@@ -137,6 +139,7 @@
         h("span", { class: "camera", "aria-hidden": "true" }),
       ),
       label,
+      ...retouchBar(),
       drafts.length
         ? h("span", { class: "tb-label strong" }, `${drafts.length} draft${drafts.length > 1 ? "s" : ""}`)
         : null,
@@ -164,6 +167,7 @@
 
   function stopPicking() {
     state.picking = false;
+    if (ui) ui.hover.classList.remove("retouch");
     document.removeEventListener("mousemove", onPickMove, true);
     document.removeEventListener("click", onPickClick, true);
     if (ui) ui.hover.style.display = "none";
@@ -184,7 +188,10 @@
     const el = document.elementFromPoint(e.clientX, e.clientY);
     if (!el || el === host) return;
     stopPicking();
-    openComposer(el);
+    if (state.retouchPick) {
+      state.retouchPick = false;
+      openRetouchComposer(el);
+    } else openComposer(el);
   }
 
   function placeBox(box, r) {
@@ -296,6 +303,13 @@
         pin.addEventListener("click", () => showCard(c, pin, true));
         return pin;
       }),
+      ...state.retouches.map((r) => {
+        const pin = h("div", { class: `pin retouch ${r.status}`, role: "img", "aria-label": `Retouch, ${r.status}`, "data-rid": r.id });
+        if (!find(r.selector)) pin.classList.add("orphan");
+        pin.addEventListener("mouseenter", () => showRetouchCard(r, pin));
+        pin.addEventListener("click", () => showRetouchCard(r, pin, true));
+        return pin;
+      }),
     );
     positionPins();
   }
@@ -304,7 +318,7 @@
     if (!ui) return;
     let orphanY = 16;
     for (const pin of ui.pins.children) {
-      const c = state.comments.get(pin.dataset.id);
+      const c = pin.dataset.rid ? state.retouches.find((r) => r.id === pin.dataset.rid) : state.comments.get(pin.dataset.id);
       const el = c && find(c.selector);
       if (el) {
         const r = el.getBoundingClientRect();
@@ -414,6 +428,248 @@
     setTimeout(() => t.remove(), action ? 8000 : 4000);
   }
 
+  // ---- Retouch ----------------------------------------------------------------
+  // Temporary changes to this tab only: the agent returns DOM operations and Tweak applies them here.
+
+  function startRetouch() {
+    if (!state.connected) return toast("Retouch needs your agent. Start the bridge with npm run bridge.");
+    if (state.shooting) endShot();
+    closeComposer();
+    state.retouchPick = true;
+    startPicking();
+    ui.hover.classList.add("retouch");
+  }
+
+  function openRetouchComposer(el) {
+    const selector = cssPath(el);
+    const outline = h("div", { class: "outline retouch" });
+    const text = h("textarea", {
+      class: "c-text",
+      "aria-label": "What to change in this tab",
+      placeholder: "Change it in this tab only, e.g. \u201cgreet Maya, zero overdue\u201d",
+      rows: 3,
+    });
+    const apply = h("button", { class: "c-add teal", onclick: () => go() }, "Apply ", h("span", { class: "dim" }, "↵"));
+    const box = h("div", { class: "composer card" }, text, h("div", { class: "c-foot" }, h("span", { class: "c-mode teal" }, "Retouch · this tab only"), apply));
+    text.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        go();
+      } else if (e.key === "Escape") closeComposer();
+    });
+    ui.layer.replaceChildren(outline, box);
+    state.composer = { el, selector, outline, box, text };
+    positionComposer();
+    text.focus();
+
+    async function go() {
+      const instruction = text.value.trim();
+      if (!instruction) return text.focus();
+      closeComposer();
+      const r = { id: `r_${Date.now().toString(36)}`, selector, instruction, status: "working", ops: [], undo: [], count: 0 };
+      state.retouches.push(r);
+      render();
+      const res = await send({ type: "retouch", url: pageUrl(), html: el.outerHTML, instruction });
+      if (!res?.ok) {
+        r.status = "failed";
+        r.reason = res?.error || "Retouch failed.";
+      } else {
+        const target = find(selector) || el;
+        r.ops = res.ops;
+        r.summary = res.summary;
+        const out = applyOps(target, res.ops);
+        r.undo = out.undo;
+        r.count = out.applied;
+        r.status = out.applied ? "done" : "failed";
+        if (!out.applied) r.reason = "None of the changes matched the page.";
+      }
+      render();
+    }
+  }
+
+  const URL_ATTRS = /^(href|src|action|formaction|xlink:href|srcdoc)$/i;
+  const unsafeUrl = (v) => /^\s*(javascript|data:text\/html|vbscript):/i.test(v || "");
+
+  // Parses HTML without running it, then drops scripts, frames, event handlers and javascript: links.
+  function safeNodes(html) {
+    const t = document.createElement("template");
+    t.innerHTML = String(html || "");
+    for (const bad of t.content.querySelectorAll("script, iframe, object, embed, link, meta, base, form")) bad.remove();
+    for (const el of t.content.querySelectorAll("*")) {
+      for (const a of [...el.attributes]) if (/^on/i.test(a.name) || (URL_ATTRS.test(a.name) && unsafeUrl(a.value))) el.removeAttribute(a.name);
+    }
+    return [...t.content.childNodes];
+  }
+
+  function targetsFor(root, selector) {
+    if (!selector || selector === ":scope") return [root];
+    try {
+      const found = [...root.querySelectorAll(selector)];
+      if (!found.length && root.matches(selector)) return [root];
+      return found.slice(0, 50);
+    } catch {
+      return [];
+    }
+  }
+
+  // Applies operations under `root` and returns how to undo each one.
+  function applyOps(root, ops) {
+    const undo = [];
+    let applied = 0;
+    for (const op of ops || []) {
+      for (const el of targetsFor(root, op.selector)) {
+        try {
+          switch (op.action) {
+            case "setText": {
+              const old = [...el.childNodes];
+              el.textContent = op.value ?? "";
+              undo.push(() => el.replaceChildren(...old));
+              break;
+            }
+            case "setHTML": {
+              const old = [...el.childNodes];
+              el.replaceChildren(...safeNodes(op.value));
+              undo.push(() => el.replaceChildren(...old));
+              break;
+            }
+            case "setAttribute": {
+              const name = String(op.name || "");
+              if (!name || /^on/i.test(name) || (URL_ATTRS.test(name) && unsafeUrl(op.value))) continue;
+              const old = el.getAttribute(name);
+              el.setAttribute(name, op.value ?? "");
+              undo.push(() => (old === null ? el.removeAttribute(name) : el.setAttribute(name, old)));
+              break;
+            }
+            case "setStyle":
+            case "hide": {
+              const prop = op.action === "hide" ? "display" : String(op.name || "");
+              const value = op.action === "hide" ? "none" : op.value ?? "";
+              if (!prop) continue;
+              const old = el.style.getPropertyValue(prop);
+              const prio = el.style.getPropertyPriority(prop);
+              el.style.setProperty(prop, value, "important");
+              undo.push(() => (old ? el.style.setProperty(prop, old, prio) : el.style.removeProperty(prop)));
+              break;
+            }
+            case "remove": {
+              const parent = el.parentNode;
+              const next = el.nextSibling;
+              if (!parent || el === root) continue;
+              el.remove();
+              undo.push(() => parent.insertBefore(el, next && next.parentNode === parent ? next : null));
+              break;
+            }
+            case "insertHTML": {
+              const nodes = safeNodes(op.value);
+              const where = { beforebegin: "before", afterbegin: "prepend", beforeend: "append", afterend: "after" }[op.position] || "append";
+              el[where](...nodes);
+              undo.push(() => nodes.forEach((n) => n.remove()));
+              break;
+            }
+            default:
+              continue;
+          }
+          applied += 1;
+        } catch {
+          // A change that doesn't fit the page is skipped; the rest still apply.
+        }
+      }
+    }
+    return { undo, applied };
+  }
+
+  function undoRetouch(r) {
+    for (const fn of [...r.undo].reverse()) {
+      try {
+        fn();
+      } catch {}
+    }
+    r.undo = [];
+  }
+
+  function removeRetouch(r) {
+    // Later changes may sit on top of this one, so undo those first and put them back after.
+    const i = state.retouches.indexOf(r);
+    const later = state.retouches.slice(i + 1).filter((x) => x.status === "done");
+    for (const x of [...later].reverse()) undoRetouch(x);
+    undoRetouch(r);
+    state.retouches.splice(i, 1);
+    for (const x of later) {
+      const target = find(x.selector);
+      if (target) x.undo = applyOps(target, x.ops).undo;
+    }
+    ui.layer.replaceChildren();
+    render();
+  }
+
+  function resetRetouches() {
+    for (const r of [...state.retouches].reverse()) undoRetouch(r);
+    state.retouches = [];
+    ui.layer.replaceChildren();
+    render();
+  }
+
+  // Hold B: show the page without the Retouch changes, then put them back.
+  let peeking = false;
+  function peekRetouch(on) {
+    if (on === peeking) return;
+    peeking = on;
+    const done = state.retouches.filter((r) => r.status === "done");
+    if (on) for (const r of [...done].reverse()) undoRetouch(r);
+    else
+      for (const r of done) {
+        const target = find(r.selector);
+        if (target) r.undo = applyOps(target, r.ops).undo;
+      }
+  }
+
+  function retouchBar() {
+    const count = state.retouches.filter((r) => r.status === "done").reduce((n, r) => n + r.count, 0);
+    const working = state.retouches.some((r) => r.status === "working");
+    if (!count && !working) return [];
+    return [
+      h("span", { class: "sep", "aria-hidden": "true" }),
+      h("span", { class: "tb-label teal" }, working ? "Retouching…" : `${count} edit${count === 1 ? "" : "s"}`),
+      count ? h("button", { class: "tb-text", title: "Undo all Retouch changes", onclick: resetRetouches }, "Reset") : null,
+    ];
+  }
+
+  function showRetouchCard(r, pin, sticky = false) {
+    if (state.composer) return;
+    cardFor = r.id;
+    const body = [h("div", { class: "k-text" }, r.instruction)];
+    const actions = [];
+    if (r.status === "working") body.push(h("div", { class: "k-progress" }, h("span", { class: "spin teal" }), "Working out the changes…"));
+    else if (r.status === "failed") {
+      body.push(h("div", { class: "k-reason" }, r.reason));
+      actions.push(h("button", { class: "k-btn", onclick: () => removeRetouch(r) }, "Remove"));
+    } else {
+      body.push(h("div", { class: "k-answer" }, r.summary || "Done."), h("div", { class: "ba-note pad" }, `${r.count} change${r.count === 1 ? "" : "s"} in this tab only. Hold B to see before.`));
+      actions.push(h("button", { class: "k-btn strong", onclick: () => removeRetouch(r) }, "Undo"));
+    }
+    const card = h(
+      "div",
+      { class: "card thread" },
+      h("div", { class: "k-head" }, h("span", { class: "dot retouch" }), "Retouch"),
+      ...body,
+      actions.length ? h("div", { class: "k-foot" }, ...actions) : null,
+    );
+    const rect = pin.getBoundingClientRect();
+    const left = rect.right + 8 + 320 > window.innerWidth - 8 ? rect.left - 328 : rect.right + 8;
+    Object.assign(card.style, { left: `${Math.max(8, left)}px`, top: `${Math.max(8, Math.min(rect.top, window.innerHeight - 220))}px` });
+    ui.layer.replaceChildren(card);
+    if (!sticky) {
+      const hide = (e) => {
+        if (e.relatedTarget && (card.contains(e.relatedTarget) || pin.contains(e.relatedTarget))) return;
+        if (cardFor === r.id && !state.composer) ui.layer.replaceChildren();
+        cardFor = null;
+      };
+      pin.addEventListener("mouseleave", hide, { once: true });
+      card.addEventListener("mouseleave", hide);
+    }
+  }
+
   // ---- screenshots -----------------------------------------------------------
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -495,6 +751,12 @@
       mode("element", "Element: click one (↑ parent, ↓ child)", "ico-element"),
       h("button", { class: "tb-btn", "aria-label": "Whole page", title: "Whole page", onclick: shootPage }, h("span", { class: "ico ico-page", "aria-hidden": "true" })),
       h("span", { class: "sep", "aria-hidden": "true" }),
+      h(
+        "button",
+        { class: "retouch-btn", title: "Retouch the page first (R)", onclick: () => (endShot(), startRetouch()) },
+        h("span", { class: "wand", "aria-hidden": "true" }),
+        "Retouch",
+      ),
       frameBtn,
       h("button", { class: "tb-btn close", "aria-label": "Cancel (Esc)", title: "Cancel (Esc)", onclick: endShot }, "×"),
     );
@@ -877,7 +1139,7 @@
       Object.assign(img.style, { left: `${Math.max(0, r.left)}px`, top: `${Math.max(0, r.top)}px`, width: `${size.width}px`, height: `${size.height}px` });
       beforeLayer.append(img);
     }
-    if (!list.length) toast("No changes with a before picture on this page yet.");
+    if (!list.length && !state.retouches.length) toast("No changes with a before picture on this page yet.");
   }
   function hideBefores() {
     beforeLayer?.remove();
@@ -948,11 +1210,15 @@
       else if (e.metaKey || e.ctrlKey) return;
       else if (key === "c") state.picking ? stopPicking() : startPicking();
       else if (key === "s") startShot();
+      else if (key === "r") startRetouch();
       else if (key === "h") {
         state.showResolved = !state.showResolved;
         render();
       } else if (key === "b") {
-        if (!e.repeat) showBefores();
+        if (!e.repeat) {
+          if (state.retouches.some((r) => r.status === "done")) peekRetouch(true);
+          if (state.comments.size) showBefores();
+        }
       } else return;
       e.preventDefault();
       e.stopPropagation();
@@ -963,11 +1229,17 @@
   document.addEventListener(
     "keyup",
     (e) => {
-      if (e.key.toLowerCase() === "b") hideBefores();
+      if (e.key.toLowerCase() === "b") {
+        hideBefores();
+        peekRetouch(false);
+      }
     },
     true,
   );
-  window.addEventListener("blur", hideBefores);
+  window.addEventListener("blur", () => {
+    hideBefores();
+    peekRetouch(false);
+  });
 
   let raf = 0;
   const reposition = () => {
@@ -1116,6 +1388,25 @@
   .icon-btn:hover { background: #F3F3F1; }
   .ico-copy { width: 12px; height: 12px; border: 2px solid #3F4147; border-radius: 2px; box-shadow: 3px -3px 0 -1px #fff, 3px -3px 0 1px #3F4147; }
   .ico-folder { width: 16px; height: 12px; border: 2px solid #3F4147; border-radius: 2px 3px 3px 3px; }
+  .hover.retouch, .outline.retouch { border-color: #0F766E; }
+  .hover.retouch { background: rgba(15,118,110,.06); }
+  .c-mode.teal { color: #0F766E; background: #F0FDFA; }
+  .c-add.teal { background: #0F766E; color: #fff; }
+  .c-add.teal .dim { color: #CCFBF1; }
+  .pin.retouch { background: #0F766E; }
+  .pin.retouch.working { box-shadow: 0 0 0 4px rgba(15,118,110,.2); animation: pulse-teal 1.6s ease-in-out infinite; }
+  .pin.retouch.failed { background: #DC2626; }
+  @keyframes pulse-teal { 50% { box-shadow: 0 0 0 7px rgba(15,118,110,.08); } }
+  .dot.retouch { background: #0F766E; }
+  .spin.teal { border-color: #CCFBF1; border-top-color: #0F766E; }
+  .ba-note.pad { padding: 0 16px 12px; }
+  .tb-label.teal { color: #5EEAD4; }
+  .tb-text { height: 44px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: #C4C6CB; font-size: 13px; font-weight: 500; }
+  .tb-text:hover { background: #2A2C31; }
+  .retouch-btn { height: 44px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: #C4C6CB; font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 8px; }
+  .retouch-btn:hover { background: #2A2C31; }
+  .wand { width: 14px; height: 3px; background: #5EEAD4; border-radius: 2px; transform: rotate(-45deg); position: relative; }
+  .wand::after { content: "✦"; position: absolute; right: -7px; top: -9px; font-size: 9px; color: #5EEAD4; transform: rotate(45deg); }
   .toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); max-width: 420px; background: #17181A; color: #fff;
     padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.4; pointer-events: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
   `;
