@@ -46,6 +46,8 @@ Build it: on an answered Ask about another site, **Build it** picks one of your 
 
 Settings (gear in the popup): agent status, save screenshots to Desktop or Downloads, browser frame on by default, resolve automatically. The Resolved tab searches every page, grouped by day and page.
 
+Developing Tweak: while the bridge runs from this repo, it watches `extension/`. Save a file and Tweak reloads itself, and open tabs get the new version without a page reload (Tweak reopens if it was open). `npm run dev` also restarts the bridge when `bridge/` changes (this stops any agent run in progress). `TWEAK_WATCH=0 npm run bridge` turns the watching off.
+
 Pins: orange outline = draft (amber for Ask), blue = working (hover for progress and Stop), amber = answered, red = failed (Retry), green = resolved (shown briefly, then hidden; **H** shows them).
 
 ## How it works

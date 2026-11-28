@@ -4,6 +4,11 @@
   if (window.__tweak) return;
   window.__tweak = true;
 
+  // An older copy of this script may still be on the page after the extension reloaded: ask it to leave.
+  document.dispatchEvent(new CustomEvent("tweak:retire"));
+  const life = new AbortController(); // aborting removes every page listener below
+  const { signal } = life;
+
   const RESOLVED_LINGER_MS = 4000;
 
   const state = {
@@ -1451,7 +1456,7 @@
         toggle();
       }
     },
-    true,
+    { capture: true, signal },
   );
 
   document.addEventListener(
@@ -1490,7 +1495,7 @@
       e.preventDefault();
       e.stopPropagation();
     },
-    true,
+    { capture: true, signal },
   );
 
   document.addEventListener(
@@ -1498,7 +1503,7 @@
     (e) => {
       if (state.open && !state.picking && !state.shooting && cardFor && !isOurs(e)) closeCard();
     },
-    true,
+    { capture: true, signal },
   );
 
   document.addEventListener(
@@ -1509,12 +1514,16 @@
         peekRetouch(false);
       }
     },
-    true,
+    { capture: true, signal },
   );
-  window.addEventListener("blur", () => {
-    hideBefores();
-    peekRetouch(false);
-  });
+  window.addEventListener(
+    "blur",
+    () => {
+      hideBefores();
+      peekRetouch(false);
+    },
+    { signal },
+  );
 
   let raf = 0;
   const reposition = () => {
@@ -1525,16 +1534,17 @@
       positionComposer();
     });
   };
-  window.addEventListener("scroll", reposition, true);
-  window.addEventListener("resize", reposition);
-  new MutationObserver((records) => {
+  window.addEventListener("scroll", reposition, { capture: true, signal });
+  window.addEventListener("resize", reposition, { signal });
+  const observer = new MutationObserver((records) => {
     if (records.some((m) => m.target !== host)) lastMutationAt = Date.now();
     reposition();
-  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
 
   // "After" pictures: on load (after a reload), when the tab comes back, and when a pending element scrolls into view.
   setTimeout(captureAfters, 1500);
-  document.addEventListener("visibilitychange", () => setTimeout(captureAfters, 500));
+  document.addEventListener("visibilitychange", () => setTimeout(captureAfters, 500), { signal });
   let scrollTimer = 0;
   window.addEventListener(
     "scroll",
@@ -1543,8 +1553,37 @@
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(captureAfters, 400);
     },
-    true,
+    { capture: true, signal },
   );
+
+  // ---- reload --------------------------------------------------------------
+
+  // When the extension reloads, the new copy of this script asks this one to step aside.
+  document.addEventListener(
+    "tweak:retire",
+    () => {
+      try {
+        if (state.open) sessionStorage.setItem("tweak:reopen", "1");
+      } catch {}
+      try {
+        close();
+      } catch {}
+      host?.remove();
+      observer.disconnect();
+      life.abort();
+    },
+    { signal },
+  );
+  // Reopen once the rest of this script (STYLE below) has loaded.
+  setTimeout(() => {
+    try {
+      if (!sessionStorage.getItem("tweak:reopen")) return;
+      sessionStorage.removeItem("tweak:reopen");
+    } catch {
+      return;
+    }
+    open();
+  });
 
   // ---- style ---------------------------------------------------------------
 

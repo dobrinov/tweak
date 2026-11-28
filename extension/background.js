@@ -138,6 +138,9 @@ async function onBridgeMessage(msg) {
     return;
   }
   switch (msg.type) {
+    case "reload": // dev: the bridge saw the extension's files change
+      chrome.runtime.reload();
+      return;
     case "hello":
       connected = true;
       bridgeInfo = { agent: msg.agent, version: msg.version };
@@ -412,6 +415,14 @@ async function toggle(tab) {
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== "toggle-tweak") return;
   toggle(tab || (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]);
+});
+
+// After an install, update or reload, put the new content script into tabs that are already open,
+// so they don't need a page reload. The new script retires the old one and reopens Tweak if it was open.
+chrome.runtime.onInstalled.addListener(async () => {
+  for (const tab of await chrome.tabs.query({ url: ["http://*/*", "https://*/*", "file://*/*"] })) {
+    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] }).catch(() => {});
+  }
 });
 
 connect();

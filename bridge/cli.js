@@ -1,5 +1,11 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { startServer, DEFAULT_PORT } from "./server.js";
+
+// Running from the repo: watch extension/ and reload the extension when it changes. TWEAK_WATCH=0 turns it off.
+const extensionDir = fileURLToPath(new URL("../extension/", import.meta.url));
+const watch = process.env.TWEAK_WATCH !== "0" && existsSync(extensionDir + "manifest.json") ? extensionDir : undefined;
 
 const [command = "connect"] = process.argv.slice(2);
 
@@ -10,8 +16,9 @@ if (command !== "connect") {
 
 const port = Number(process.env.TWEAK_PORT) || DEFAULT_PORT;
 try {
-  await startServer({ port });
+  await startServer({ port, watch });
   console.log(`Tweak bridge running on ws://127.0.0.1:${port}. Keep this terminal open.`);
+  if (watch) console.log("Watching extension/: Tweak reloads itself when its files change.");
 } catch (err) {
   if (err.code === "EADDRINUSE") console.error(`Port ${port} is busy. Is another bridge already running?`);
   else console.error(err.message);

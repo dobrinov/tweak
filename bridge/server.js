@@ -7,13 +7,14 @@ import path from "node:path";
 import { resolveProject } from "./project.js";
 import { runBatch, runRetouch } from "./agent.js";
 import { saveScreenshot, reveal } from "./files.js";
+import { watchFolder } from "./watch.js";
 
 export const DEFAULT_PORT = 47321;
 const VERSION = "0.6.0";
 // Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
 const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 
-export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch, retouch = runRetouch } = {}) {
+export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch, retouch = runRetouch, watch } = {}) {
   const wss = new WebSocketServer({
     host: "127.0.0.1",
     port,
@@ -111,6 +112,15 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
       }
     });
   });
+
+  // Dev: when the extension's files change, tell it to reload itself.
+  if (watch) {
+    const watcher = watchFolder(watch, (file) => {
+      log(`extension changed (${file}), reloading Tweak`);
+      for (const client of wss.clients) if (client.readyState === client.OPEN) client.send(JSON.stringify({ type: "reload" }));
+    });
+    wss.on("close", () => watcher.close());
+  }
 
   return new Promise((resolve, reject) => {
     wss.once("listening", () => resolve(wss));

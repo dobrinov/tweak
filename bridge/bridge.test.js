@@ -204,3 +204,18 @@ test("buildPrompt includes a Build it reference", () => {
   assert.match(prompt, /The user asked about it: How is this toggle done\?/);
   assert.match(prompt, /What you found then:\nA sliding thumb/);
 });
+
+test("server tells the extension to reload when a watched file changes", async () => {
+  const { mkdtemp, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const dir = await mkdtemp(path.join(os.tmpdir(), "tweak-watch-"));
+  const wss = await startServer({ port: 0, log: () => {}, watch: dir });
+  const ws = new WebSocket(`ws://127.0.0.1:${wss.address().port}`);
+  const got = new Promise((resolve) => ws.on("message", (raw) => JSON.parse(raw).type === "reload" && resolve(true)));
+  await new Promise((r) => ws.on("open", r));
+  await new Promise((r) => setTimeout(r, 100));
+  await writeFile(path.join(dir, "content.js"), "// changed");
+  assert.equal(await got, true);
+  ws.close();
+  wss.close();
+});

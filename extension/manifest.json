@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Tweak",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Comment on any web page and send the comments to the coding agent on your machine.",
   "minimum_chrome_version": "116",
   "permissions": [
     "storage",
     "unlimitedStorage",
     "activeTab",
-    "downloads"
+    "downloads",
+    "scripting"
   ],
   "background": {
     "service_worker": "background.js",

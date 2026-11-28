@@ -9,6 +9,7 @@
   },
   "scripts": {
     "bridge": "node bridge/cli.js connect",
+    "dev": "node --watch-path=bridge bridge/cli.js connect",
     "demo": "cd demo && python3 -m http.server 3000",
     "test": "node --test bridge/"
   },
