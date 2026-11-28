@@ -1,0 +1,5 @@
+[
+  { "id": "pocket-ruled", "name": "Pocket ruled", "swatch": "#E7EFE3", "price": 1200 },
+  { "id": "dot-grid-a5", "name": "Dot grid A5", "swatch": "#F6E3D3", "price": 1800 },
+  { "id": "sketch-hardcover", "name": "Sketch, hardcover", "swatch": "#DEE4F1", "price": 2400 }
+]

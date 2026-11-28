@@ -1,10 +1,12 @@
 // WebSocket server the extension connects to. Binds to loopback only and refuses
 // connections from web pages (only chrome-extension:// origins, or local tools with no Origin).
 import { WebSocketServer } from "ws";
+import http from "node:http";
 import { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveProject } from "./project.js";
+import { resolveProject, localPort } from "./project.js";
+import { PLAYGROUND_DIR, ensurePlayground, resetPlayground, servePlayground } from "./playground.js";
 import { runBatch, runRetouch } from "./agent.js";
 import { saveScreenshot, reveal } from "./files.js";
 import { watchFolder } from "./watch.js";
@@ -14,13 +16,24 @@ const VERSION = "0.6.0";
 // Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
 const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 
-export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch, retouch = runRetouch, watch } = {}) {
+export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch, retouch = runRetouch, watch, playground = PLAYGROUND_DIR } = {}) {
+  // Plain HTTP on the same port serves the practice app at /playground/ (GET only, nothing else).
+  const server = http.createServer((req, res) => {
+    servePlayground(req, res, playground).catch(() => res.writeHead(500).end());
+  });
   const wss = new WebSocketServer({
-    host: "127.0.0.1",
-    port,
+    server,
     verifyClient: ({ origin }) => !origin || origin.startsWith("chrome-extension://"),
   });
-  const running = new Map(); // commentId -> {stop}
+  wss.on("close", () => server.close());
+  const running = new Map(); // commentId -> {stop, folder}
+
+  // A page served by this bridge is the playground; anything else is looked up by its port.
+  const projectFor = async (url) => {
+    if (localPort(url) !== server.address()?.port) return resolveProject(url);
+    await ensurePlayground(playground);
+    return { name: "tweak-playground", folder: playground, servedFrom: playground, branch: "main", port: server.address().port, playground: true };
+  };
 
   wss.on("connection", (ws) => {
     const send = (msg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
@@ -42,11 +55,11 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
       try {
         switch (msg.type) {
           case "resolveProject": {
-            reply({ type: "project", project: await resolveProject(msg.url) });
+            reply({ type: "project", project: await projectFor(msg.url) });
             break;
           }
           case "sendBatch": {
-            const project = msg.noProject ? null : await resolveProject(msg.url);
+            const project = msg.noProject ? null : await projectFor(msg.url);
             let comments = msg.comments;
             if (!project) {
               const edits = comments.filter((c) => c.mode !== "ask");
@@ -73,7 +86,7 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
                 broadcast(ev);
               },
             });
-            for (const c of comments) running.set(c.id, runner);
+            for (const c of comments) running.set(c.id, { stop: () => runner.stop(), folder });
             break;
           }
           case "retouch": {
@@ -102,6 +115,13 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
             reply({ type: "ok" });
             break;
           }
+          case "playgroundReset": {
+            for (const [, r] of running) if (r.folder === playground) r.stop();
+            await resetPlayground(playground);
+            log(`playground reset: ${playground}`);
+            reply({ type: "ok" });
+            break;
+          }
           case "pong":
             break;
           default:
@@ -123,7 +143,8 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
   }
 
   return new Promise((resolve, reject) => {
-    wss.once("listening", () => resolve(wss));
-    wss.once("error", reject);
+    server.once("listening", () => resolve(wss));
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1");
   });
 }

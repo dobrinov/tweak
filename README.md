@@ -18,7 +18,7 @@ Everything in the spec's build order is in: Edit and Ask comments, the popup wit
 
    It needs the `claude` CLI on your PATH, signed in.
 
-2. Load the extension: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension/` folder.
+2. Load the extension: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension/` folder. The welcome page opens: a tour of Tweak on a made-up app with a simulated agent, setup steps, and then the same app with your real agent. Reopen it from the popup's Settings (**Welcome tour and practice app**).
 
 3. Serve an app from a git repo on localhost. To try the bundled demo:
 
@@ -50,9 +50,11 @@ Developing Tweak: while the bridge runs from this repo, it watches `extension/`.
 
 Pins: orange outline = draft (amber for Ask), blue = working (hover for progress and Stop), amber = answered, red = failed (Retry), green = resolved (shown briefly, then hidden; **H** shows them).
 
+Practice app: the bridge keeps a small shop app ("Fieldnotes", from `bridge/playground/`) in its own git repo at `~/.tweak/playground` (`TWEAK_PLAYGROUND` moves it) and serves it at http://127.0.0.1:47321/playground/. The welcome page embeds it with Tweak already open, so the first real Ask or Edit can't touch your projects. **Reset the app** puts it back.
+
 ## How it works
 
-- `bridge/` — a WebSocket server on `127.0.0.1:47321`. It only accepts connections from Chrome extensions. For a localhost URL it finds the process listening on the port, its folder, and the git worktree and branch (`bridge/project.js`). A batch of comments becomes one `claude -p` run in that worktree, with progress streamed back and a per-comment result (`bridge/agent.js`). Each run gets only the tools its mode needs (`--tools`), and no MCP servers.
+- `bridge/` — a WebSocket server on `127.0.0.1:47321` (plain HTTP on the same port serves only `/playground/`). It only accepts connections from Chrome extensions. For a localhost URL it finds the process listening on the port, its folder, and the git worktree and branch (`bridge/project.js`). A batch of comments becomes one `claude -p` run in that worktree, with progress streamed back and a per-comment result (`bridge/agent.js`). Each run gets only the tools its mode needs (`--tools`), and no MCP servers.
 - `bridge/files.js` — saves screenshots to the Desktop with safe, unique names; only files it saved can be revealed.
 - `extension/` — Manifest V3. The service worker holds the bridge connection and stores comments in `chrome.storage.local`. If the bridge is down, sent comments wait as queued and go out when it is back. The content script draws everything in a closed shadow root.
 

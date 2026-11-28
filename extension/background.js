@@ -87,6 +87,7 @@ async function notifyTabs(msg) {
 // ---- bridge ----------------------------------------------------------------
 
 function connect() {
+  if (ws && ws.readyState <= WebSocket.OPEN) return; // already connecting or connected
   try {
     ws = new WebSocket(BRIDGE_URL);
   } catch {
@@ -399,6 +400,20 @@ async function handle(msg, sender) {
         (c) => c.page === key && c.mode !== "ask" && c.hasBefore && !c.hasAfter && (c.status === "resolved" || c.status === "done"),
       );
     }
+    case "reconnect":
+      // The welcome page's "Check again": don't wait out the backoff.
+      retryMs = 1000;
+      connect();
+      return { ok: true };
+    case "playgroundReset": {
+      // Put the practice app back and forget the comments left on it.
+      const res = await request({ type: "playgroundReset" }, 20000);
+      if (res.type === "error") return { ok: false, error: res.message };
+      const comments = await loadComments();
+      for (const [id, c] of Object.entries(comments)) if (/^https?:\/\/(127\.0\.0\.1|localhost):47321\/playground/.test(c.pageUrl || "")) delete comments[id];
+      await saveComments(comments);
+      return { ok: true };
+    }
     case "stop":
       await request({ type: "stop", commentId: msg.id });
       return updateComment(msg.id, { status: "failed", reason: "Stopped.", progress: null });
@@ -419,7 +434,8 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 
 // After an install, update or reload, put the new content script into tabs that are already open,
 // so they don't need a page reload. The new script retires the old one and reopens Tweak if it was open.
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") });
   for (const tab of await chrome.tabs.query({ url: ["http://*/*", "https://*/*", "file://*/*"] })) {
     chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] }).catch(() => {});
   }

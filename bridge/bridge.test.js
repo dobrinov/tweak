@@ -219,3 +219,45 @@ test("server tells the extension to reload when a watched file changes", async (
   ws.close();
   wss.close();
 });
+
+test("the bridge serves the playground and treats it as a project", async () => {
+  const { mkdtemp, readFile, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const dir = path.join(await mkdtemp(path.join(os.tmpdir(), "tweak-pg-")), "playground");
+  const wss = await startServer({ port: 0, log: () => {}, playground: dir });
+  const port = wss.address().port;
+  const get = (p) =>
+    new Promise((resolve) => http.get(`http://127.0.0.1:${port}${p}`, (res) => {
+      let body = "";
+      res.on("data", (d) => (body += d));
+      res.on("end", () => resolve({ status: res.statusCode, type: res.headers["content-type"], body }));
+    }));
+
+  const index = await get("/playground/");
+  assert.equal(index.status, 200);
+  assert.match(index.type, /text\/html/);
+  assert.match(index.body, /Fieldnotes/);
+  assert.match((await get("/playground/components/Hero.js")).type, /javascript/);
+  assert.equal((await get("/playground/.git/config")).status, 404);
+  assert.equal((await get("/playground/..%2F..%2Fetc%2Fpasswd")).status, 404);
+  assert.equal((await get("/elsewhere")).status, 404);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+  await new Promise((r) => ws.once("open", r));
+  const ask = (msg) => new Promise((resolve) => {
+    ws.on("message", function on(raw) {
+      const m = JSON.parse(raw);
+      if (m.replyTo === msg.id) { ws.off("message", on); resolve(m); }
+    });
+    ws.send(JSON.stringify(msg));
+  });
+  const { project } = await ask({ id: 1, type: "resolveProject", url: `http://127.0.0.1:${port}/playground/` });
+  assert.equal(project.folder, dir);
+  assert.equal(project.playground, true);
+
+  await writeFile(path.join(dir, "styles.css"), "changed");
+  assert.equal((await ask({ id: 2, type: "playgroundReset" })).type, "ok");
+  assert.notEqual(await readFile(path.join(dir, "styles.css"), "utf8"), "changed");
+  ws.close();
+  wss.close();
+});

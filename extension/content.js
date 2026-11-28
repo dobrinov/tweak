@@ -59,6 +59,9 @@
     return svg;
   };
   const pageUrl = () => location.href.split("#")[0];
+  // The practice app the bridge serves for the welcome page. Tweak opens by itself there.
+  const inPlayground = ["127.0.0.1", "localhost"].includes(location.hostname) && location.port === "47321" && location.pathname.startsWith("/playground");
+  const inFrame = window.top !== window;
   const pageKey = () => location.origin + location.pathname + location.search;
 
   function cssPath(el) {
@@ -1310,6 +1313,8 @@
 
   // Screenshots the part of the element that is on screen, with Tweak's own UI hidden.
   async function capture(el, id, which) {
+    // Tab screenshots are of the top page; inside a frame the element's box would point at the wrong place.
+    if (inFrame) return false;
     const r = el.getBoundingClientRect();
     const x = Math.max(0, r.left);
     const y = Math.max(0, r.top);
@@ -1351,6 +1356,8 @@
   let lastMutationAt = 0;
   // After the agent finishes, wait for the page to change (hot reload), then take the "after" picture.
   async function onEditFinished(c) {
+    // The playground has no dev server to hot-reload it: reload it straight away.
+    if (inPlayground) return setTimeout(() => location.reload(), 300);
     const doneAt = Date.now();
     const deadline = doneAt + 4000;
     while (Date.now() < deadline) {
@@ -1576,6 +1583,7 @@
   );
   // Reopen once the rest of this script (STYLE below) has loaded.
   setTimeout(() => {
+    if (inPlayground) return open();
     try {
       if (!sessionStorage.getItem("tweak:reopen")) return;
       sessionStorage.removeItem("tweak:reopen");

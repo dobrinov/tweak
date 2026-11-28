@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tweak",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Comment on any web page and send the comments to the coding agent on your machine.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -24,6 +24,17 @@
         "content.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://127.0.0.1/playground/*",
+        "http://localhost/playground/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ],
   "action": {

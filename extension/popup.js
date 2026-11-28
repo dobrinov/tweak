@@ -262,6 +262,12 @@ function settingsView() {
       row("Resolve automatically", "When the agent says it's done", toggle("autoResolve")),
       h("div", { class: "divider" }),
       h("button", { class: "setting link", onclick: () => go("shortcuts") }, h("span", {}, "Keyboard shortcuts"), h("kbd", {}, "⌥⇧C ›")),
+      h(
+        "button",
+        { class: "setting link", onclick: () => chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") }).then(() => window.close()) },
+        h("span", {}, "Welcome tour and practice app"),
+        h("kbd", {}, "›"),
+      ),
     ),
   ];
 }
