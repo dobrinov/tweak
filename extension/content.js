@@ -251,6 +251,7 @@
       if (saved) state.comments.set(saved.id, saved);
       closeComposer();
       render();
+      if (saved && mode === "edit") capture(el, saved.id, "before");
     }
   }
 
@@ -327,6 +328,7 @@
       actions.push(h("button", { class: "k-btn strong", onclick: () => act("retry", c.id) }, "Retry"));
     } else if (c.status === "resolved" || c.status === "done") {
       if (c.summary) body.push(h("div", { class: "k-answer" }, c.summary));
+      if (c.mode !== "ask" && c.hasBefore) body.push(beforeAfter(c));
       if (c.files?.length) body.push(h("div", { class: "k-files" }, c.files.map((f) => f.split("/").pop()).join(", ")));
       if (c.status === "done") actions.push(h("button", { class: "k-btn strong", onclick: () => act("resolve", c.id) }, "Resolve"));
     } else if (c.status === "answered") {
@@ -344,13 +346,13 @@
     }
     const card = h(
       "div",
-      { class: `card thread ${c.status === "answered" ? "wide" : ""}` },
+      { class: `card thread ${c.status === "answered" || (c.hasBefore && (c.status === "resolved" || c.status === "done")) ? "wide" : ""}` },
       h("div", { class: "k-head" }, h("span", { class: `dot ${c.status} ${c.mode === "ask" ? "ask" : ""}` }), `${c.mode === "ask" ? "Ask · " : ""}${STATUS_TEXT[c.status]}`),
       ...body,
       actions.length ? h("div", { class: "k-foot" }, ...actions) : null,
     );
     const r = pin.getBoundingClientRect();
-    const w = c.status === "answered" ? 400 : 320;
+    const w = card.classList.contains("wide") ? 400 : 320;
     const left = r.right + 8 + w > window.innerWidth - 8 ? r.left - w - 8 : r.right + 8;
     Object.assign(card.style, { left: `${Math.max(8, left)}px`, top: `${Math.max(8, Math.min(r.top, window.innerHeight - 320))}px` });
     ui.layer.replaceChildren(card);
@@ -393,10 +395,122 @@
     return out;
   }
 
-  function toast(message) {
-    const t = h("div", { class: "toast", role: "status" }, message);
+  function toast(message, action) {
+    if (!root) return;
+    const t = h(
+      "div",
+      { class: `toast ${action ? "has-action" : ""}`, role: "status" },
+      message,
+      action ? h("button", { class: "toast-btn", onclick: () => (t.remove(), action.run()) }, action.label) : null,
+    );
     root.append(t);
-    setTimeout(() => t.remove(), 4000);
+    setTimeout(() => t.remove(), action ? 8000 : 4000);
+  }
+
+  // ---- before / after --------------------------------------------------------
+
+  const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+  // Screenshots the part of the element that is on screen, with Tweak's own UI hidden.
+  async function capture(el, id, which) {
+    const r = el.getBoundingClientRect();
+    const x = Math.max(0, r.left);
+    const y = Math.max(0, r.top);
+    const width = Math.min(window.innerWidth, r.right) - x;
+    const height = Math.min(window.innerHeight, r.bottom) - y;
+    if (width < 4 || height < 4) return false;
+    if (host) host.style.visibility = "hidden";
+    await nextFrame();
+    const res = await send({ type: "capture", id, which, rect: { x, y, width, height }, dpr: window.devicePixelRatio });
+    if (host) host.style.visibility = "";
+    return Boolean(res?.ok);
+  }
+
+  let afterBusy = false;
+  let afterPending = 0;
+  // Takes the "after" picture for finished Edit comments whose element is on screen.
+  async function captureAfters() {
+    if (afterBusy || document.visibilityState !== "visible") return;
+    afterBusy = true;
+    try {
+      const list = (await send({ type: "pendingAfter", url: pageUrl() })) || [];
+      let left = 0;
+      for (const c of list) {
+        const el = find(c.selector);
+        const r = el?.getBoundingClientRect();
+        if (!el || r.bottom < 0 || r.top > window.innerHeight) {
+          left += 1;
+          continue;
+        }
+        if (!(await capture(el, c.id, "after"))) left += 1;
+        await new Promise((res) => setTimeout(res, 600)); // Chrome allows ~2 captures a second
+      }
+      afterPending = left;
+    } finally {
+      afterBusy = false;
+    }
+  }
+
+  let lastMutationAt = 0;
+  // After the agent finishes, wait for the page to change (hot reload), then take the "after" picture.
+  async function onEditFinished(c) {
+    const doneAt = Date.now();
+    const deadline = doneAt + 4000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 400));
+      if (lastMutationAt > doneAt && Date.now() - lastMutationAt > 800) break;
+    }
+    if (lastMutationAt > doneAt) return captureAfters();
+    if (state.open) toast("Done. Reload to see the change.", { label: "Reload", run: () => location.reload() });
+  }
+
+  function beforeAfter(c) {
+    let imgs = {};
+    const img = h("img", { class: "ba-img", alt: "" });
+    const note = h("div", { class: "ba-note" });
+    const bBtn = h("button", { class: "seg", onclick: () => show("before") }, "Before");
+    const aBtn = h("button", { class: "seg", onclick: () => show("after") }, "After");
+    function show(which) {
+      bBtn.setAttribute("aria-pressed", String(which === "before"));
+      aBtn.setAttribute("aria-pressed", String(which === "after"));
+      const src = imgs[which];
+      img.style.display = src ? "" : "none";
+      if (src) {
+        img.src = src;
+        img.alt = `${which === "before" ? "Before" : "After"}: ${c.text}`;
+      }
+      note.textContent =
+        which === "after" && !src ? "The after picture is taken once the page shows the change. Reload if it hasn't." : "Hold B on the page to see it as it was.";
+    }
+    send({ type: "getImages", id: c.id }).then((r) => {
+      imgs = r || {};
+      show(imgs.after ? "after" : "before");
+    });
+    return h("div", { class: "ba" }, h("div", { class: "segs", role: "group", "aria-label": "Before or after" }, bBtn, aBtn), img, note);
+  }
+
+  // Hold B: lay the "before" pictures over the page where those elements are now.
+  let beforeLayer = null;
+  async function showBefores() {
+    if (beforeLayer) return;
+    beforeLayer = h("div", { class: "befores" });
+    root.append(beforeLayer);
+    const list = [...state.comments.values()].filter((c) => c.page === pageKey() && c.hasBefore && c.mode !== "ask" && c.status !== "draft");
+    for (const c of list) {
+      const el = find(c.selector);
+      const imgs = await send({ type: "getImages", id: c.id });
+      if (!el || !imgs?.before || !beforeLayer) continue;
+      const r = el.getBoundingClientRect();
+      const size = c.beforeRect || { width: r.width, height: r.height };
+      const img = h("img", { class: "before-img", alt: `Before: ${c.text}`, src: imgs.before });
+      Object.assign(img.style, { left: `${Math.max(0, r.left)}px`, top: `${Math.max(0, r.top)}px`, width: `${size.width}px`, height: `${size.height}px` });
+      beforeLayer.append(img);
+    }
+    if (!list.length) toast("No changes with a before picture on this page yet.");
+  }
+  function hideBefores() {
+    beforeLayer?.remove();
+    beforeLayer = null;
   }
 
   function render() {
@@ -413,6 +527,10 @@
     else if (msg.type === "focus") {
       open().then(() => {
         const c = state.comments.get(msg.id);
+        if (c?.status === "resolved" && !state.showResolved) {
+          state.showResolved = true;
+          render();
+        }
         const el = c && find(c.selector);
         if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
         setTimeout(() => {
@@ -422,9 +540,12 @@
         }, 400);
       });
     }
-    else if (!state.open) return;
     else if (msg.type === "comment") {
       if (msg.comment.page !== pageKey()) return;
+      const prev = state.comments.get(msg.comment.id);
+      const finished = (s) => s === "resolved" || s === "done";
+      if (msg.comment.mode !== "ask" && finished(msg.comment.status) && !finished(prev?.status) && !msg.comment.hasAfter) onEditFinished(msg.comment);
+      if (!state.open) return;
       state.comments.set(msg.comment.id, msg.comment);
       render();
       if (cardFor === msg.comment.id) {
@@ -451,12 +572,23 @@
       else if (key === "h") {
         state.showResolved = !state.showResolved;
         render();
+      } else if (key === "b") {
+        if (!e.repeat) showBefores();
       } else return;
       e.preventDefault();
       e.stopPropagation();
     },
     true,
   );
+
+  document.addEventListener(
+    "keyup",
+    (e) => {
+      if (e.key.toLowerCase() === "b") hideBefores();
+    },
+    true,
+  );
+  window.addEventListener("blur", hideBefores);
 
   let raf = 0;
   const reposition = () => {
@@ -469,7 +601,24 @@
   };
   window.addEventListener("scroll", reposition, true);
   window.addEventListener("resize", reposition);
-  new MutationObserver(reposition).observe(document.documentElement, { subtree: true, childList: true, attributes: true });
+  new MutationObserver((records) => {
+    if (records.some((m) => m.target !== host)) lastMutationAt = Date.now();
+    reposition();
+  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+
+  // "After" pictures: on load (after a reload), when the tab comes back, and when a pending element scrolls into view.
+  setTimeout(captureAfters, 1500);
+  document.addEventListener("visibilitychange", () => setTimeout(captureAfters, 500));
+  let scrollTimer = 0;
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (!afterPending) return;
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(captureAfters, 400);
+    },
+    true,
+  );
 
   // ---- style ---------------------------------------------------------------
 
@@ -549,6 +698,13 @@
   .tb-label.strong { color: #fff; font-size: 13px; }
   .tb-label.warn { color: #FCA5A5; }
   .tb-send { height: 44px; padding: 0 14px; border: 0; border-radius: 9px; background: #fff; color: #17181A; font-size: 13px; font-weight: 600; }
+  .ba { padding: 0 16px 12px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+  .ba-img { max-width: 100%; max-height: 220px; border-radius: 8px; box-shadow: 0 0 0 1px #ECECE9; background: #fff; }
+  .ba-note { font-size: 12px; color: #8A8D93; }
+  .befores { position: fixed; inset: 0; pointer-events: none; }
+  .before-img { position: fixed; box-shadow: 0 0 0 2px #C2410C, 0 8px 24px rgba(23,24,26,.2); background: #fff; }
+  .toast.has-action { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
+  .toast-btn { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: #fff; color: #17181A; font-size: 12px; font-weight: 600; }
   .toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); max-width: 420px; background: #17181A; color: #fff;
     padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.4; pointer-events: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
   `;

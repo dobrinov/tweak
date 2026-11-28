@@ -5,7 +5,7 @@ Comment on a web page and send the comments to Claude Code running on your machi
 - Design: https://claude.ai/artifact/UFmGMhCky7pFKxjb1g4G5c
 - Build spec: https://claude.ai/artifact/4byo2U59xK5g4YUWbLBQio
 
-Built so far: Edit and Ask comments, and the toolbar popup. Before/after, screenshots and Retouch come next (see the build order in the spec).
+Built so far: Edit and Ask comments, the toolbar popup, and before/after. Screenshots and Retouch come next (see the build order in the spec).
 
 ## Try it
 
@@ -33,6 +33,8 @@ Built so far: Edit and Ask comments, and the toolbar popup. Before/after, screen
 Ask works on any site. Without a project, the agent runs in an empty scratch folder and can only fetch web pages. Edit needs a site served from your machine. Answers stay open on an amber pin; reply to ask a follow-up, or Resolve.
 
 The toolbar icon opens the popup: the project for this site (switch to **No project** to keep the agent away from your code on this site), open comments, resolved comments from every page, and shortcuts.
+
+Before/after: when you add an Edit draft, Tweak takes a picture of the element. When the agent is done and the page shows the change (your dev server reloads it, or you click **Reload** in the toast), it takes the after picture. Open a finished comment to flip between **Before** and **After**, or hold **B** on the page to lay the before pictures over it.
 
 Pins: orange outline = draft (amber for Ask), blue = working (hover for progress and Stop), amber = answered, red = failed (Retry), green = resolved (shown briefly, then hidden; **H** shows them).
 

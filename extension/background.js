@@ -35,6 +35,44 @@ export function pageKey(url) {
   }
 }
 
+// ---- before/after images ---------------------------------------------------
+// Kept under their own keys so the comment list stays small.
+
+const imgKey = (id, which) => `img:${id}:${which}`;
+
+async function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = reject;
+    r.readAsDataURL(blob);
+  });
+}
+
+const MAX_IMAGE_WIDTH = 1600;
+
+// Screenshots the visible tab and crops it to the element's box (CSS px × devicePixelRatio).
+async function captureElement(windowId, rect, dpr) {
+  let shot;
+  try {
+    shot = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+  } catch {
+    // Chrome allows about two captures a second; try once more.
+    await new Promise((r) => setTimeout(r, 600));
+    shot = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+  }
+  const bitmap = await createImageBitmap(await (await fetch(shot)).blob());
+  const sx = Math.max(0, Math.round(rect.x * dpr));
+  const sy = Math.max(0, Math.round(rect.y * dpr));
+  const sw = Math.min(bitmap.width - sx, Math.round(rect.width * dpr));
+  const sh = Math.min(bitmap.height - sy, Math.round(rect.height * dpr));
+  if (sw < 2 || sh < 2) return null;
+  const scale = Math.min(1, MAX_IMAGE_WIDTH / sw);
+  const canvas = new OffscreenCanvas(Math.round(sw * scale), Math.round(sh * scale));
+  canvas.getContext("2d").drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  return blobToDataUrl(await canvas.convertToBlob({ type: "image/png" }));
+}
+
 // ---- tabs ------------------------------------------------------------------
 
 async function notifyTabs(msg) {
@@ -227,6 +265,7 @@ async function handle(msg, sender) {
       const comments = await loadComments();
       delete comments[msg.id];
       await saveComments(comments);
+      await chrome.storage.local.remove([imgKey(msg.id, "before"), imgKey(msg.id, "after")]);
       return { ok: true };
     }
     case "resolve":
@@ -239,6 +278,27 @@ async function handle(msg, sender) {
       const key = pageKey(msg.url);
       const drafts = Object.values(await loadComments()).filter((c) => c.page === key && c.status === "draft");
       return sendBatch(msg.url, drafts);
+    }
+    case "capture": {
+      const comments = await loadComments();
+      if (!comments[msg.id] || sender.tab?.windowId == null) return { ok: false };
+      const data = await captureElement(sender.tab.windowId, msg.rect, msg.dpr || 1).catch(() => null);
+      if (!data) return { ok: false };
+      await chrome.storage.local.set({ [imgKey(msg.id, msg.which)]: data });
+      await updateComment(msg.id, msg.which === "before" ? { hasBefore: true, beforeRect: msg.rect } : { hasAfter: true, afterRect: msg.rect });
+      return { ok: true };
+    }
+    case "getImages": {
+      const keys = [imgKey(msg.id, "before"), imgKey(msg.id, "after")];
+      const got = await chrome.storage.local.get(keys);
+      return { before: got[keys[0]] || null, after: got[keys[1]] || null };
+    }
+    case "pendingAfter": {
+      // Edit comments on this page that are finished and still need their "after" picture.
+      const key = pageKey(msg.url);
+      return Object.values(await loadComments()).filter(
+        (c) => c.page === key && c.mode !== "ask" && c.hasBefore && !c.hasAfter && (c.status === "resolved" || c.status === "done"),
+      );
     }
     case "stop":
       await request({ type: "stop", commentId: msg.id });
