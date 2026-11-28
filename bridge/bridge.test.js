@@ -107,3 +107,44 @@ test("server refuses web page origins", async () => {
   assert.match(err.message, /401|Unexpected server response/);
   wss.close();
 });
+
+test("without a project, Ask comments run in an empty folder and Edit comments fail", async () => {
+  const wss = await startServer({ port: 0, log: () => {}, run: (opts) => runBatch({ ...opts, claudeBin: fake }) });
+  const ws = new WebSocket(`ws://127.0.0.1:${wss.address().port}`);
+  const url = "https://northwind.example/pricing";
+  const got = [];
+  await new Promise((resolve) =>
+    ws.on("message", (raw) => {
+      const msg = JSON.parse(raw);
+      got.push(msg);
+      if (msg.type === "hello")
+        ws.send(JSON.stringify({ id: 1, type: "sendBatch", url, comments: [
+          { id: "q", text: "How is this toggle done?", mode: "ask", selector: ".toggle", html: "<div/>", url, thread: [] },
+          { id: "e", text: "Make it red", mode: "edit", selector: ".toggle", html: "<div/>", url },
+        ] }));
+      if (got.some((m) => m.type === "done") && got.some((m) => m.type === "failed")) resolve();
+    }),
+  );
+  const done = got.find((m) => m.type === "done");
+  assert.equal(done.commentId, "q");
+  assert.match(done.answer, /tweak-ask/);
+  assert.equal(got.find((m) => m.type === "failed").commentId, "e");
+  ws.close();
+  wss.close();
+});
+
+test("buildPrompt carries an Ask thread as a follow-up", () => {
+  const prompt = buildPrompt(
+    [{ id: "q", mode: "ask", text: "And on mobile?", selector: "x", html: "", url: "u", thread: [{ role: "user", text: "How?" }, { role: "agent", text: "With a transform." }] }],
+    { hasCode: false },
+  );
+  assert.match(prompt, /no access to its source code/);
+  assert.match(prompt, /User: How\?\nYour earlier answer: With a transform\.\nFollow-up: And on mobile\?/);
+});
+
+test("each mode gets only the tools it needs", async () => {
+  const { toolsFor } = await import("./agent.js");
+  assert.equal(toolsFor({ hasCode: false, editsAllowed: false }), "WebFetch");
+  assert.equal(toolsFor({ hasCode: true, editsAllowed: false }), "Read,Glob,Grep");
+  assert.equal(toolsFor({ hasCode: true, editsAllowed: true }), "Read,Edit,Write,Glob,Grep");
+});

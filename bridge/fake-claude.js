@@ -2,10 +2,11 @@
 // Test double for the `claude` CLI: prints a short stream-json run that edits one file
 // and reports every comment id found in the prompt as done.
 const prompt = process.argv[process.argv.indexOf("-p") + 1] || "";
-const ids = [...prompt.matchAll(/<comment id="([^"]+)"/g)].map((m) => m[1]);
+const found = [...prompt.matchAll(/<comment id="([^"]+)" mode="(\w+)">/g)].map((m) => ({ id: m[1], mode: m[2] }));
 const line = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 
-line({ type: "system", subtype: "init", cwd: process.cwd() });
+const tools = process.argv[process.argv.indexOf("--tools") + 1];
+line({ type: "system", subtype: "init", cwd: process.cwd(), tools });
 line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: `${process.cwd()}/index.html` } }] } });
 line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: `${process.cwd()}/index.html` } }] } });
 if (process.env.FAKE_CLAUDE_FAIL) {
@@ -15,6 +16,12 @@ if (process.env.FAKE_CLAUDE_FAIL) {
     type: "result",
     subtype: "success",
     is_error: false,
-    structured_output: { comments: ids.map((id) => ({ id, status: "done", summary: `Handled ${id}.`, files: ["index.html"] })) },
+    structured_output: {
+      comments: found.map(({ id, mode }) =>
+        mode === "Ask"
+          ? { id, status: "done", summary: `Answered ${id}.`, answer: `Answer for ${id} from ${process.cwd()}`, files: [] }
+          : { id, status: "done", summary: `Handled ${id}.`, files: ["index.html"] },
+      ),
+    },
   });
 }

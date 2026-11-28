@@ -19,6 +19,7 @@ const RESULT_SCHEMA = {
           status: { type: "string", enum: ["done", "failed"] },
           summary: { type: "string" },
           files: { type: "array", items: { type: "string" } },
+          answer: { type: "string" },
         },
       },
     },
@@ -27,13 +28,16 @@ const RESULT_SCHEMA = {
 
 const MAX_HTML = 4000;
 
-export function buildPrompt(comments) {
+export function buildPrompt(comments, { hasCode = true } = {}) {
   const parts = [
-    "You are working on the web app in the current folder. The user left comments on the running app in their browser.",
+    hasCode
+      ? "You are working on the web app in the current folder. The user left comments on the running app in their browser."
+      : "The user left questions on a web page they are looking at. You have no access to its source code: answer from the page URL and the element HTML below, and fetch the page if that helps.",
     "Handle every comment below. For an Edit comment, change the code so the page does what the comment asks. For an Ask comment, answer the question and do not change any files.",
-    "Each comment comes with the page URL, a CSS selector and the HTML of the element it is pinned to. Use them to find the source that renders that element.",
+    "Each comment comes with the page URL, a CSS selector and the HTML of the element it is pinned to. Use them to find what the user means.",
     "Keep each change focused on its comment. Do not start or restart dev servers.",
     "When you are finished, report one result per comment id: status \"done\" or \"failed\", a one-sentence summary written to the user, and the files you changed.",
+    "For an Ask comment, also put the full answer in `answer`: Markdown, short, with a code snippet when it helps.",
     "",
   ];
   for (const c of comments) {
@@ -43,10 +47,9 @@ export function buildPrompt(comments) {
       `Page: ${c.url}`,
       `Selector: ${c.selector}`,
       `Element HTML:\n${html}${(c.html || "").length > MAX_HTML ? "\n…(trimmed)" : ""}`,
-      `Comment: ${c.text}`,
-      "</comment>",
-      "",
     );
+    for (const turn of c.thread || []) parts.push(`${turn.role === "agent" ? "Your earlier answer" : "User"}: ${turn.text}`);
+    parts.push(`${c.thread?.length ? "Follow-up" : "Comment"}: ${c.text}`, "</comment>", "");
   }
   return parts.join("\n");
 }
@@ -62,6 +65,8 @@ function describeTool(block) {
       return name ? `Editing ${name}` : "Editing";
     case "Read":
       return name ? `Reading ${name}` : "Reading";
+    case "WebFetch":
+      return "Reading the page";
     case "Grep":
     case "Glob":
       return "Searching the code";
@@ -82,24 +87,34 @@ function parseResult(event) {
   }
 }
 
+export function toolsFor({ hasCode, editsAllowed }) {
+  if (!hasCode) return "WebFetch"; // no project: may read the web page, never the disk
+  if (!editsAllowed) return "Read,Glob,Grep"; // Ask on your own app: read the code only
+  return "Read,Edit,Write,Glob,Grep";
+}
+
 /**
  * Runs a batch. Calls onEvent with {type: "progress"|"done"|"failed", ...}.
  * Returns {stop()}.
  */
-export function runBatch({ folder, comments, onEvent, claudeBin = process.env.TWEAK_CLAUDE_BIN || "claude" }) {
+export function runBatch({ folder, comments, onEvent, hasCode = true, claudeBin = process.env.TWEAK_CLAUDE_BIN || "claude" }) {
   const ids = comments.map((c) => c.id);
-  const editsAllowed = comments.some((c) => c.mode !== "ask");
-  const tools = editsAllowed ? "Read Edit MultiEdit Write Glob Grep" : "Read Glob Grep";
+  const editsAllowed = hasCode && comments.some((c) => c.mode !== "ask");
+  // --tools limits which tools exist at all; --allowedTools only skips the permission prompt for them.
+  const tools = toolsFor({ hasCode, editsAllowed });
   const args = [
     "-p",
-    buildPrompt(comments),
+    buildPrompt(comments, { hasCode }),
     "--output-format",
     "stream-json",
     "--verbose",
     "--permission-mode",
     "acceptEdits",
+    "--tools",
+    tools,
     "--allowedTools",
     tools,
+    "--strict-mcp-config",
     "--json-schema",
     JSON.stringify(RESULT_SCHEMA),
   ];
@@ -116,7 +131,7 @@ export function runBatch({ folder, comments, onEvent, claudeBin = process.env.TW
     const byId = new Map((results?.comments || []).map((r) => [r.id, r]));
     for (const id of ids) {
       const r = byId.get(id);
-      if (r && r.status === "done") onEvent({ type: "done", commentId: id, summary: r.summary, files: r.files || [] });
+      if (r && r.status === "done") onEvent({ type: "done", commentId: id, summary: r.summary, answer: r.answer, files: r.files || [] });
       else onEvent({ type: "failed", commentId: id, reason: r?.summary || fallbackReason || "The agent did not report on this comment." });
     }
   };

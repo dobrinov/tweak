@@ -108,6 +108,12 @@ async function onBridgeMessage(msg) {
       await updateComment(msg.commentId, { status: "working", progress: { text: msg.text, step: msg.step, elapsed: msg.elapsed } });
       break;
     case "done": {
+      const c = (await loadComments())[msg.commentId];
+      if (c?.mode === "ask") {
+        // Answers stay open until the user resolves them or asks a follow-up.
+        await updateComment(msg.commentId, { status: "answered", answer: msg.answer || msg.summary, summary: msg.summary, progress: null });
+        break;
+      }
       const { autoResolve = true } = await chrome.storage.local.get("autoResolve");
       await updateComment(msg.commentId, {
         status: autoResolve ? "resolved" : "done",
@@ -136,6 +142,20 @@ async function sendQueued() {
   for (const [url, list] of byPage) await sendBatch(url, list);
 }
 
+async function noProjectFor(url) {
+  const { noProject = {} } = await chrome.storage.local.get("noProject");
+  try {
+    return Boolean(noProject[new URL(url).origin]);
+  } catch {
+    return false;
+  }
+}
+
+async function projectFor(url) {
+  if (!connected || (await noProjectFor(url))) return null;
+  return (await request({ type: "resolveProject", url })).project || null;
+}
+
 async function sendBatch(url, list) {
   if (!list.length) return { ok: true, sent: 0 };
   if (!connected) {
@@ -146,7 +166,8 @@ async function sendBatch(url, list) {
   const res = await request({
     type: "sendBatch",
     url,
-    comments: list.map(({ id, text, mode, selector, html, pageUrl }) => ({ id, text, mode, selector, html, url: pageUrl })),
+    noProject: await noProjectFor(url),
+    comments: list.map(({ id, text, mode, selector, html, pageUrl, thread }) => ({ id, text, mode, selector, html, url: pageUrl, thread: thread || [] })),
   });
   if (res.type === "error") {
     for (const c of list) await updateComment(c.id, { status: "failed", reason: res.message });
@@ -167,8 +188,33 @@ async function handle(msg, sender) {
     case "getState": {
       const key = pageKey(msg.url);
       const comments = Object.values(await loadComments()).filter((c) => c.page === key);
-      const project = connected ? (await request({ type: "resolveProject", url: msg.url })).project || null : null;
-      return { connected, project, comments };
+      return { connected, project: await projectFor(msg.url), noProject: await noProjectFor(msg.url), comments };
+    }
+    case "getPopupState": {
+      const key = pageKey(msg.url);
+      const all = Object.values(await loadComments());
+      const open = all.filter((c) => c.page === key && c.status !== "resolved").sort((a, b) => a.createdAt - b.createdAt);
+      const resolved = all.filter((c) => c.status === "resolved").sort((a, b) => (b.resolvedAt || 0) - (a.resolvedAt || 0));
+      const detected = connected ? (await request({ type: "resolveProject", url: msg.url })).project || null : null;
+      const noProject = await noProjectFor(msg.url);
+      return { connected, detected, project: noProject ? null : detected, noProject, open, resolved };
+    }
+    case "setNoProject": {
+      const { noProject = {} } = await chrome.storage.local.get("noProject");
+      const origin = new URL(msg.url).origin;
+      if (msg.value) noProject[origin] = true;
+      else delete noProject[origin];
+      await chrome.storage.local.set({ noProject });
+      notifyTabs({ type: "bridge" });
+      return { ok: true };
+    }
+    case "reply": {
+      const c = (await loadComments())[msg.id];
+      if (!c) return { ok: false };
+      const thread = [...(c.thread || []), { role: "user", text: c.text }];
+      if (c.answer) thread.push({ role: "agent", text: c.answer });
+      const updated = await updateComment(msg.id, { thread, text: msg.text, answer: null, summary: null });
+      return sendBatch(updated.pageUrl, [updated]);
     }
     case "addDraft": {
       const comments = await loadComments();
@@ -207,7 +253,6 @@ async function handle(msg, sender) {
 async function toggle(tab) {
   if (tab?.id != null) chrome.tabs.sendMessage(tab.id, { type: "toggle" }).catch(() => {});
 }
-chrome.action.onClicked.addListener(toggle);
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== "toggle-tweak") return;
   toggle(tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0]);

@@ -5,7 +5,7 @@ Comment on a web page and send the comments to Claude Code running on your machi
 - Design: https://claude.ai/artifact/UFmGMhCky7pFKxjb1g4G5c
 - Build spec: https://claude.ai/artifact/4byo2U59xK5g4YUWbLBQio
 
-This is the first slice: Edit comments on sites served from your machine. Ask mode, the popup, before/after, screenshots and Retouch come next (see the build order in the spec).
+Built so far: Edit and Ask comments, and the toolbar popup. Before/after, screenshots and Retouch come next (see the build order in the spec).
 
 ## Try it
 
@@ -28,13 +28,17 @@ This is the first slice: Edit comments on sites served from your machine. Ask mo
 
 4. Open the page and press **⌥⇧C** (or click the Tweak icon). The toolbar shows the branch it found.
 
-5. Press **C**, click an element, type what should change, press **↵** to add it as a draft. Add as many as you like, then click **Send** (or **⌘↵**).
+5. Press **C**, click an element, type what should change, press **↵** to add it as a draft. **Tab** switches between **Edit** (the agent changes your code) and **Ask** (the agent only answers). Add as many as you like, then click **Send** (or **⌘↵**).
 
-Pins: orange outline = draft, blue = working (hover for progress and Stop), red = failed (Retry), green = resolved (shown briefly, then hidden; **H** shows them).
+Ask works on any site. Without a project, the agent runs in an empty scratch folder and can only fetch web pages. Edit needs a site served from your machine. Answers stay open on an amber pin; reply to ask a follow-up, or Resolve.
+
+The toolbar icon opens the popup: the project for this site (switch to **No project** to keep the agent away from your code on this site), open comments, resolved comments from every page, and shortcuts.
+
+Pins: orange outline = draft (amber for Ask), blue = working (hover for progress and Stop), amber = answered, red = failed (Retry), green = resolved (shown briefly, then hidden; **H** shows them).
 
 ## How it works
 
-- `bridge/` — a WebSocket server on `127.0.0.1:47321`. It only accepts connections from Chrome extensions. For a localhost URL it finds the process listening on the port, its folder, and the git worktree and branch (`bridge/project.js`). A batch of comments becomes one `claude -p` run in that worktree, with progress streamed back and a per-comment result (`bridge/agent.js`).
+- `bridge/` — a WebSocket server on `127.0.0.1:47321`. It only accepts connections from Chrome extensions. For a localhost URL it finds the process listening on the port, its folder, and the git worktree and branch (`bridge/project.js`). A batch of comments becomes one `claude -p` run in that worktree, with progress streamed back and a per-comment result (`bridge/agent.js`). Each run gets only the tools its mode needs (`--tools`), and no MCP servers.
 - `extension/` — Manifest V3. The service worker holds the bridge connection and stores comments in `chrome.storage.local`. If the bridge is down, sent comments wait as queued and go out when it is back. The content script draws everything in a closed shadow root.
 
 ## Tests

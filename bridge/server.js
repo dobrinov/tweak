@@ -1,11 +1,16 @@
 // WebSocket server the extension connects to. Binds to loopback only and refuses
 // connections from web pages (only chrome-extension:// origins, or local tools with no Origin).
 import { WebSocketServer } from "ws";
+import { mkdirSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { resolveProject } from "./project.js";
 import { runBatch } from "./agent.js";
 
 export const DEFAULT_PORT = 47321;
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
+// Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
+const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 
 export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch } = {}) {
   const wss = new WebSocketServer({
@@ -39,17 +44,25 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
             break;
           }
           case "sendBatch": {
-            const project = await resolveProject(msg.url);
+            const project = msg.noProject ? null : await resolveProject(msg.url);
+            let comments = msg.comments;
             if (!project) {
-              reply({ type: "error", message: "This site isn't running on your machine, so there is no code to edit." });
-              for (const c of msg.comments) broadcast({ type: "failed", commentId: c.id, reason: "No project for this site." });
-              break;
+              const edits = comments.filter((c) => c.mode !== "ask");
+              for (const c of edits) broadcast({ type: "failed", commentId: c.id, reason: "This site isn't running on your machine, so there is no code to edit. Switch the comment to Ask." });
+              comments = comments.filter((c) => c.mode === "ask");
+              if (!comments.length) {
+                reply({ type: "error", message: "No project for this site." });
+                break;
+              }
+              mkdirSync(ASK_FOLDER, { recursive: true });
             }
-            log(`batch: ${msg.comments.length} comment(s) → ${project.folder}`);
+            const folder = project ? project.folder : ASK_FOLDER;
+            log(`batch: ${comments.length} comment(s) → ${project ? folder : "no project (Ask only)"}`);
             reply({ type: "accepted", project });
             const runner = run({
-              folder: project.folder,
-              comments: msg.comments,
+              folder,
+              hasCode: Boolean(project),
+              comments,
               onEvent: (ev) => {
                 if (ev.type !== "progress") {
                   running.delete(ev.commentId);
@@ -58,7 +71,7 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
                 broadcast(ev);
               },
             });
-            for (const c of msg.comments) running.set(c.id, runner);
+            for (const c of comments) running.set(c.id, runner);
             break;
           }
           case "stop": {
