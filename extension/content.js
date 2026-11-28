@@ -168,7 +168,12 @@
     const label = !state.connected
       ? h("span", { class: "tb-label warn", title: "Run `npx tweak connect` in a terminal" }, "Agent not connected")
       : state.project && !state.noProject
-        ? h("span", { class: "tb-label mono", title: state.project.folder }, state.project.branch || state.project.name)
+        ? h(
+            "span",
+            { class: "tb-label mono", title: `${state.project.folder}${state.project.worktree ? " (git worktree)" : ""}` },
+            // Folder / branch, and whether it's a worktree.
+            [state.project.name, state.project.branch].filter(Boolean).join(" / ") + (state.project.worktree ? " · worktree" : ""),
+          )
         : h("span", { class: "tb-label", title: "Edit works only on sites running on your machine" }, "No project");
 
     const parts = [

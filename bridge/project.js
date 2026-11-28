@@ -46,7 +46,10 @@ export async function gitInfo(folder) {
   const root = await out("git", ["-C", folder, "rev-parse", "--show-toplevel"]);
   if (!root) return { root: folder, branch: null };
   const branch = await out("git", ["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"]);
-  return { root, branch: branch || null };
+  // A linked worktree has its own git dir inside the main repo's common one.
+  const [gitDir, commonDir] = (await out("git", ["-C", folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"])).split("\n");
+  const worktree = Boolean(gitDir && commonDir && gitDir !== commonDir);
+  return { root, branch: branch || null, worktree };
 }
 
 /**
@@ -59,6 +62,6 @@ export async function resolveProject(pageUrl) {
   if (!pid) return null;
   const cwd = await cwdForPid(pid);
   if (!cwd) return null;
-  const { root, branch } = await gitInfo(cwd);
-  return { name: path.basename(root), folder: root, servedFrom: cwd, branch, port };
+  const { root, branch, worktree } = await gitInfo(cwd);
+  return { name: path.basename(root), folder: root, servedFrom: cwd, branch, worktree, port };
 }

@@ -65,7 +65,7 @@ function projectPicker() {
   const p = data.project;
   const detected = data.detected;
   const label = p
-    ? [h("span", { class: "project-name" }, p.name), p.branch ? h("span", { class: "mono" }, p.branch) : null]
+    ? [h("span", { class: "project-name" }, p.name), p.branch ? h("span", { class: "mono" }, `${p.branch}${p.worktree ? " · worktree" : ""}`) : null]
     : [h("span", { class: "project-name" }, "No project")];
   const btn = h(
     "button",

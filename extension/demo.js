@@ -279,7 +279,7 @@ export function mountDemo(container, { autoplay = true } = {}) {
     h("span", { class: "d-tb-btn comment" }, h("span", { class: "d-bubble" })),
     h("span", { class: "d-tb-btn" }, svg(LIST), tbCount),
     h("span", { class: "d-tb-btn" }, svg(CAMERA)),
-    h("span", { class: "d-tb-label mono" }, "feature/cart"),
+    h("span", { class: "d-tb-label mono" }, "fieldnotes-web / feature/cart"),
     tbDrafts,
     tbSend,
     tbNow,
