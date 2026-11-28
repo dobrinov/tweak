@@ -26,7 +26,7 @@ Built so far: Edit and Ask comments, and the toolbar popup. Before/after, screen
    npm run demo   # http://localhost:3000
    ```
 
-4. Open the page and press **⌥⇧C** (or click the Tweak icon). The toolbar shows the branch it found.
+4. Open the page and press **⌥⇧C** (or click the Tweak icon, then **Comment on this page**). The toolbar shows the branch it found.
 
 5. Press **C**, click an element, type what should change, press **↵** to add it as a draft. **Tab** switches between **Edit** (the agent changes your code) and **Ask** (the agent only answers). Add as many as you like, then click **Send** (or **⌘↵**).
 
