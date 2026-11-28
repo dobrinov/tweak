@@ -16,7 +16,8 @@
     comments: new Map(), // id -> comment
     composer: null, // {el, selector, rect}
     shooting: null, // {kind: "element"|"area", frame, target, stack, drag}
-    listOpen: false, // the list of this page's comments above the toolbar
+    listOpen: false,
+    sendNow: false, // setting: send each comment as soon as it's added, instead of batching drafts // the list of this page's comments above the toolbar
     retouchPick: false, // the next picked element gets a Retouch box instead of a comment box
     retouches: [], // {id, selector, instruction, summary, ops, undo: [fn], status, reason, count}
   };
@@ -132,8 +133,23 @@
     state.project = res.project;
     state.noProject = res.noProject;
     state.comments = new Map(res.comments.map((c) => [c.id, c]));
+    ({ sendNow: state.sendNow = false } = await chrome.storage.local.get("sendNow"));
     render();
   }
+
+  async function setSendNow(value) {
+    state.sendNow = value;
+    await send({ type: "setSetting", key: "sendNow", value });
+    render();
+  }
+
+  // Keep in step when the setting changes in the popup or another tab.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && "sendNow" in changes) {
+      state.sendNow = Boolean(changes.sendNow.newValue);
+      render();
+    }
+  });
 
   // ---- toolbar -------------------------------------------------------------
 
@@ -234,14 +250,23 @@
       rows.length
         ? h("div", { class: "l-rows" }, rows)
         : h("div", { class: "l-empty" }, mine.length ? "No open comments. Turn on Resolved to see the rest." : "No comments yet. Press C and click anything on the page."),
-      drafts
-        ? h(
-            "div",
-            { class: "l-foot" },
-            h("span", { class: "ba-note" }, "Drafts go to the agent together"),
-            h("button", { class: "tb-send small", onclick: sendDrafts }, `Send ${drafts} `, h("span", { class: "kbd" }, "⌘↵")),
-          )
-        : null,
+      h(
+        "div",
+        { class: "l-foot" },
+        h(
+          "button",
+          {
+            class: "l-switch send-now",
+            role: "switch",
+            "aria-checked": String(state.sendNow),
+            title: state.sendNow ? "Each comment goes to the agent as soon as you add it" : "Comments wait as drafts until you press Send",
+            onclick: () => setSendNow(!state.sendNow),
+          },
+          h("span", { class: "switch", "aria-hidden": "true" }),
+          "Send right away",
+        ),
+        drafts ? h("button", { class: "tb-send small", onclick: sendDrafts }, `Send ${drafts} `, h("span", { class: "kbd" }, "⌘↵")) : null,
+      ),
     );
     root.append(ui.list);
   }
@@ -353,7 +378,12 @@
     const why = canEdit
       ? null
       : h("div", { class: "why", id: "edit-why", role: "tooltip" }, "Edit works only on sites running on your machine, where your agent can change the code.");
-    const add = h("button", { class: "c-add", onclick: () => addDraft() }, "Add ", h("span", { class: "dim" }, "↵"));
+    const add = h(
+      "button",
+      { class: `c-add ${state.sendNow ? "accent" : ""}`, title: state.sendNow ? "Sends to the agent now" : "Adds a draft; send drafts together later", onclick: () => addDraft() },
+      state.sendNow ? "Send " : "Add ",
+      h("span", { class: "dim" }, "↵"),
+    );
     const box = h(
       "div",
       { class: "composer card" },
@@ -402,7 +432,12 @@
       if (saved) state.comments.set(saved.id, saved);
       closeComposer();
       render();
-      if (saved && mode === "edit") capture(el, saved.id, "before");
+      // The before picture must exist before the agent can change the page.
+      if (saved && mode === "edit") await capture(el, saved.id, "before");
+      if (saved && state.sendNow) {
+        const res = await send({ type: "sendOne", id: saved.id });
+        if (res && res.ok === false && res.error) toast(res.error);
+      }
     }
   }
 
@@ -1627,6 +1662,7 @@
   .b-pick { padding: 6px 8px 0; }
   .b-project { width: 100%; height: 36px; border: 0; border-radius: 8px; background: #F6F6F4; padding: 0 8px; font: 600 14px Inter, system-ui, sans-serif; color: #17181A; }
   .c-add.accent { background: #C2410C; color: #fff; }
+  .c-add.accent .dim { color: #FED7AA; }
   .tb-btn { position: relative; }
   .tb-btn.on { background: #3A3C41; }
   .tb-btn.on .hicon { color: #fff; }
@@ -1639,6 +1675,8 @@
   .l-switch { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; font-size: 12px; font-weight: 500; color: #5C5F66; }
   .l-switch .switch { background: #D4D5D8; }
   .l-switch[aria-checked="true"] .switch { background: #15803D; }
+  .l-switch.send-now[aria-checked="true"] .switch { background: #C2410C; }
+  .l-foot { min-height: 50px; }
   .l-switch[aria-checked="true"] .switch::after { left: 14px; }
   .l-rows { overflow-y: auto; padding: 2px 8px 8px; }
   .l-row { display: flex; align-items: center; border-radius: 8px; }

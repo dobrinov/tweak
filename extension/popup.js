@@ -258,6 +258,7 @@ function settingsView() {
       row("Agent", agent, h("span", { class: "value" }, settings.bridge?.agent || "Claude Code")),
       row("Save screenshots to", settings.saveTo === "Desktop" ? "Needs the bridge; otherwise Downloads" : null, saveTo),
       row("Browser frame", "On by default", toggle("frame")),
+      row("Send right away", settings.sendNow ? "Each comment goes to the agent when you add it" : "Comments wait as drafts until you press Send", toggle("sendNow")),
       row("Resolve automatically", "When the agent says it's done", toggle("autoResolve")),
       h("div", { class: "divider" }),
       h("button", { class: "setting link", onclick: () => go("shortcuts") }, h("span", {}, "Keyboard shortcuts"), h("kbd", {}, "⌥⇧C ›")),

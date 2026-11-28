@@ -216,7 +216,7 @@ async function rememberProject(project, url) {
   await chrome.storage.local.set({ projects });
 }
 
-const SETTINGS_DEFAULTS = { autoResolve: true, frame: true, saveTo: "Desktop" };
+const SETTINGS_DEFAULTS = { autoResolve: true, frame: true, saveTo: "Desktop", sendNow: false };
 async function getSettings() {
   return { ...SETTINGS_DEFAULTS, ...(await chrome.storage.local.get(Object.keys(SETTINGS_DEFAULTS))) };
 }
@@ -306,6 +306,7 @@ async function handle(msg, sender) {
     }
     case "resolve":
       return updateComment(msg.id, { status: "resolved", resolvedAt: Date.now() });
+    case "sendOne":
     case "retry": {
       const c = (await loadComments())[msg.id];
       return c ? sendBatch(c.pageUrl, [c]) : { ok: false };
