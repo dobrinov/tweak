@@ -271,6 +271,7 @@ function shortcutsView() {
     ["Switch Ask / Edit", "Tab"],
     ["Add to batch", "↵"],
     ["Send all drafts", "⌘↵"],
+    ["All comments on this page", "L"],
     ["Screenshot", "S"],
     ["Retouch the page", "R"],
     ["Hold to see before", "B"],

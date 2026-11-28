@@ -32,6 +32,8 @@ Everything in the spec's build order is in: Edit and Ask comments, the popup wit
 
 Ask works on any site. Without a project, the agent runs in an empty scratch folder and can only fetch web pages. Edit needs a site served from your machine. Answers stay open on an amber pin; reply to ask a follow-up, or Resolve.
 
+The comments button on the page toolbar (or **L**) lists every comment on the page: drafts first, resolved ones behind a switch; click one to jump to it.
+
 The toolbar icon opens the popup: the project for this site (switch to **No project** to keep the agent away from your code on this site), open comments, resolved comments from every page, and shortcuts.
 
 Before/after: when you add an Edit draft, Tweak takes a picture of the element. When the agent is done and the page shows the change (your dev server reloads it, or you click **Reload** in the toast), it takes the after picture. Open a finished comment to flip between **Before** and **After**, or hold **B** on the page to lay the before pictures over it.

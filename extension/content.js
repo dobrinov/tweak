@@ -16,6 +16,7 @@
     comments: new Map(), // id -> comment
     composer: null, // {el, selector, rect}
     shooting: null, // {kind: "element"|"area", frame, target, stack, drag}
+    listOpen: false, // the list of this page's comments above the toolbar
     retouchPick: false, // the next picked element gets a Retouch box instead of a comment box
     retouches: [], // {id, selector, instruction, summary, ops, undo: [fn], status, reason, count}
   };
@@ -36,6 +37,21 @@
   };
 
   const send = (msg) => chrome.runtime.sendMessage(msg).catch(() => null);
+
+  // Heroicons "camera" (outline, 24px), MIT © Tailwind Labs — https://heroicons.com
+  const CAMERA_ICON =
+    '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 0 1 5.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 0 0-1.134-.175 2.31 2.31 0 0 1-1.64-1.055l-.822-1.316a2.192 2.192 0 0 0-1.736-1.039 48.774 48.774 0 0 0-5.232 0 2.192 2.192 0 0 0-1.736 1.039l-.821 1.316Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM18.75 10.5h.008v.008h-.008V10.5Z"/></svg>';
+  // Heroicons "chat-bubble-left-right" (outline, 24px), MIT © Tailwind Labs — https://heroicons.com
+  const COMMENTS_ICON =
+    '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 8.511c.884.284 1.5 1.128 1.5 2.097v4.286c0 1.136-.847 2.1-1.98 2.193-.34.027-.68.052-1.02.072v3.091l-3-3c-1.354 0-2.694-.055-4.02-.163a2.115 2.115 0 0 1-.825-.242m9.345-8.334a2.126 2.126 0 0 0-.476-.095 48.64 48.64 0 0 0-8.048 0c-1.131.094-1.976 1.057-1.976 2.192v4.286c0 .837.46 1.58 1.155 1.951m9.345-8.334V6.637c0-1.621-1.152-3.026-2.76-3.235A48.455 48.455 0 0 0 11.25 3c-2.115 0-4.198.137-6.24.402-1.608.209-2.76 1.614-2.76 3.235v6.226c0 1.621 1.152 3.026 2.76 3.235.577.075 1.157.14 1.74.194V21l4.155-4.155"/></svg>';
+  // Builds an icon from one of the constant SVG strings above (never from page or agent text).
+  const icon = (markup) => {
+    const t = document.createElement("template");
+    t.innerHTML = markup;
+    const svg = t.content.firstElementChild;
+    svg.classList.add("hicon");
+    return svg;
+  };
   const pageUrl = () => location.href.split("#")[0];
   const pageKey = () => location.origin + location.pathname + location.search;
 
@@ -101,6 +117,8 @@
 
   function close() {
     if (state.shooting) endShot();
+    state.listOpen = false;
+    ui?.list?.remove();
     state.open = false;
     stopPicking();
     closeComposer();
@@ -120,7 +138,9 @@
   // ---- toolbar -------------------------------------------------------------
 
   function renderToolbar() {
-    const drafts = [...state.comments.values()].filter((c) => c.status === "draft");
+    const mine = [...state.comments.values()].filter((c) => c.page === pageKey());
+    const drafts = mine.filter((c) => c.status === "draft");
+    const openCount = mine.filter((c) => c.status !== "resolved").length;
     const label = !state.connected
       ? h("span", { class: "tb-label warn", title: "Run `npx tweak connect` in a terminal" }, "Agent not connected")
       : state.project && !state.noProject
@@ -135,18 +155,111 @@
       ),
       h(
         "button",
+        {
+          class: `tb-btn ${state.listOpen ? "on" : ""}`,
+          "aria-label": `All comments on this page (L)${openCount ? `, ${openCount} open` : ""}`,
+          "aria-expanded": String(state.listOpen),
+          title: "All comments on this page (L)",
+          onclick: toggleList,
+        },
+        icon(COMMENTS_ICON),
+        openCount ? h("span", { class: "badge" }, String(openCount)) : null,
+      ),
+      h(
+        "button",
         { class: "tb-btn", "aria-label": "Screenshot (S)", title: "Screenshot (S)", onclick: startShot },
-        h("span", { class: "camera", "aria-hidden": "true" }),
+        icon(CAMERA_ICON),
       ),
       label,
       ...retouchBar(),
       drafts.length
-        ? h("span", { class: "tb-label strong" }, `${drafts.length} draft${drafts.length > 1 ? "s" : ""}`)
+        ? h(
+            "button",
+            { class: "tb-text strong", "aria-expanded": String(state.listOpen), title: "Review drafts", onclick: toggleList },
+            `${drafts.length} draft${drafts.length > 1 ? "s" : ""} ▴`,
+          )
         : null,
       drafts.length ? h("button", { class: "tb-send", title: "Send all drafts (⌘↵)", onclick: sendDrafts }, "Send") : null,
       h("button", { class: "tb-btn close", "aria-label": "Hide Tweak (Esc)", title: "Hide Tweak (Esc)", onclick: close }, "×"),
     ];
     ui.toolbar.replaceChildren(...parts.filter(Boolean));
+  }
+
+  // ---- comment list ----------------------------------------------------------
+
+  function toggleList() {
+    state.listOpen = !state.listOpen;
+    render();
+  }
+
+  const LIST_ORDER = { draft: 0, failed: 1, answered: 2, working: 3, queued: 4, done: 5, resolved: 6 };
+
+  function renderList() {
+    ui.list?.remove();
+    ui.list = null;
+    if (!state.listOpen || state.shooting) return;
+    const mine = [...state.comments.values()].filter((c) => c.page === pageKey());
+    const shown = mine
+      .filter((c) => c.status !== "resolved" || state.showResolved)
+      .sort((a, b) => LIST_ORDER[a.status] - LIST_ORDER[b.status] || (a.createdAt || 0) - (b.createdAt || 0));
+    const resolvedCount = mine.filter((c) => c.status === "resolved").length;
+    const drafts = mine.filter((c) => c.status === "draft").length;
+
+    const rows = shown.map((c) =>
+      h(
+        "div",
+        { class: "l-row" },
+        h(
+          "button",
+          { class: "l-main", onclick: () => focusComment(c.id) },
+          h("span", { class: `l-pin ${c.status} ${c.mode === "ask" ? "ask" : ""}`, "aria-hidden": "true" }),
+          h("span", { class: "l-text" }, c.text),
+          h("span", { class: `l-state ${c.status}` }, c.mode === "ask" && c.status === "draft" ? "Ask" : STATUS_TEXT[c.status]),
+        ),
+        c.status === "draft"
+          ? h("button", { class: "l-x", "aria-label": `Remove draft: ${c.text}`, title: "Remove draft", onclick: () => act("removeComment", c.id) }, "×")
+          : null,
+      ),
+    );
+    const resolvedSwitch = h(
+      "button",
+      { class: "l-switch", role: "switch", "aria-checked": String(state.showResolved), onclick: () => ((state.showResolved = !state.showResolved), render()) },
+      h("span", { class: "switch", "aria-hidden": "true" }),
+      `Resolved${resolvedCount ? ` (${resolvedCount})` : ""}`,
+    );
+    ui.list = h(
+      "div",
+      { class: "list-panel", role: "dialog", "aria-label": "Comments on this page" },
+      h("div", { class: "l-head" }, h("span", {}, "Comments on this page"), resolvedSwitch),
+      rows.length
+        ? h("div", { class: "l-rows" }, rows)
+        : h("div", { class: "l-empty" }, mine.length ? "No open comments. Turn on Resolved to see the rest." : "No comments yet. Press C and click anything on the page."),
+      drafts
+        ? h(
+            "div",
+            { class: "l-foot" },
+            h("span", { class: "ba-note" }, "Drafts go to the agent together"),
+            h("button", { class: "tb-send small", onclick: sendDrafts }, `Send ${drafts} `, h("span", { class: "kbd" }, "⌘↵")),
+          )
+        : null,
+    );
+    root.append(ui.list);
+  }
+
+  // Scrolls to a comment and opens its card.
+  function focusComment(id) {
+    const c = state.comments.get(id);
+    if (!c) return;
+    if (c.status === "resolved" && !state.showResolved) state.showResolved = true;
+    state.listOpen = false;
+    render();
+    const el = find(c.selector);
+    if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+    setTimeout(() => {
+      positionPins();
+      const pin = ui.pins.querySelector(`[data-id="${id}"]`);
+      if (pin) showCard(c, pin, true);
+    }, 400);
   }
 
   async function sendDrafts() {
@@ -157,9 +270,32 @@
 
   // ---- picking -------------------------------------------------------------
 
+  // While picking, the page's cursor becomes a speech bubble whose pointed corner is the click point.
+  function bubbleCursor(color) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M3 29V16A13 13 0 1 1 16 29Z" fill="${color}" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 3 29, crosshair`;
+  }
+  function setPageCursor(color) {
+    let style = document.getElementById("tweak-cursor");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "tweak-cursor";
+      document.documentElement.append(style);
+    }
+    style.textContent = `html, html * { cursor: ${bubbleCursor(color)} !important; }`;
+  }
+  function clearPageCursor() {
+    document.getElementById("tweak-cursor")?.remove();
+  }
+
   function startPicking() {
+    if (state.listOpen) {
+      state.listOpen = false;
+      ui.list?.remove();
+    }
     closeComposer();
     state.picking = true;
+    setPageCursor("#C2410C");
     document.addEventListener("mousemove", onPickMove, true);
     document.addEventListener("click", onPickClick, true);
     renderToolbar();
@@ -167,6 +303,7 @@
 
   function stopPicking() {
     state.picking = false;
+    clearPageCursor();
     if (ui) ui.hover.classList.remove("retouch");
     document.removeEventListener("mousemove", onPickMove, true);
     document.removeEventListener("click", onPickClick, true);
@@ -504,6 +641,7 @@
     closeComposer();
     state.retouchPick = true;
     startPicking();
+    setPageCursor("#0F766E");
     ui.hover.classList.add("retouch");
   }
 
@@ -765,7 +903,7 @@
   function renderShot() {
     const st = state.shooting;
     if (!st) return;
-    const dim = h("div", { class: "dim" });
+    const dim = h("div", { class: "shot-dim" });
     const label = h("div", { class: "shot-label" });
     const catcher = h("div", { class: `catcher ${st.kind}` });
     catcher.addEventListener("mousemove", (e) => {
@@ -1217,29 +1355,15 @@
     if (!state.open) return;
     renderToolbar();
     renderPins();
+    renderList();
   }
 
   // ---- events --------------------------------------------------------------
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === "toggle") state.open ? close() : open();
+    if (msg.type === "toggle") toggle();
     else if (msg.type === "pick") open().then(startPicking);
-    else if (msg.type === "focus") {
-      open().then(() => {
-        const c = state.comments.get(msg.id);
-        if (c?.status === "resolved" && !state.showResolved) {
-          state.showResolved = true;
-          render();
-        }
-        const el = c && find(c.selector);
-        if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
-        setTimeout(() => {
-          positionPins();
-          const pin = ui.pins.querySelector(`[data-id="${msg.id}"]`);
-          if (c && pin) showCard(c, pin, true);
-        }, 400);
-      });
-    }
+    else if (msg.type === "focus") open().then(() => focusComment(msg.id));
     else if (msg.type === "comment") {
       if (msg.comment.page !== pageKey()) return;
       const prev = state.comments.get(msg.comment.id);
@@ -1256,6 +1380,26 @@
     } else if (msg.type === "bridge") refresh();
   });
 
+  // ⌥⇧C toggles Tweak. Chrome's own shortcut sends "toggle"; this also catches the keys on the page,
+  // for when Chrome hasn't assigned the shortcut (another extension may hold it).
+  let lastToggle = 0;
+  function toggle() {
+    if (Date.now() - lastToggle < 400) return; // both paths fired for one key press
+    lastToggle = Date.now();
+    state.open ? close() : open();
+  }
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.code === "KeyC" && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggle();
+      }
+    },
+    true,
+  );
+
   document.addEventListener(
     "keydown",
     (e) => {
@@ -1270,13 +1414,15 @@
       }
       const key = e.key.toLowerCase();
       if (key === "escape") {
-        if (state.composer) closeComposer();
+        if (state.listOpen) toggleList();
+        else if (state.composer) closeComposer();
         else if (state.picking) stopPicking();
         else close();
       } else if (key === "enter" && (e.metaKey || e.ctrlKey)) sendDrafts();
       else if (e.metaKey || e.ctrlKey) return;
       else if (key === "c") state.picking ? stopPicking() : startPicking();
       else if (key === "s") startShot();
+      else if (key === "l") toggleList();
       else if (key === "r") startRetouch();
       else if (key === "h") {
         state.showResolved = !state.showResolved;
@@ -1423,12 +1569,12 @@
   .before-img { position: fixed; box-shadow: 0 0 0 2px #C2410C, 0 8px 24px rgba(23,24,26,.2); background: #fff; }
   .toast.has-action { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
   .toast-btn { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: #fff; color: #17181A; font-size: 12px; font-weight: 600; }
-  .camera { width: 18px; height: 13px; border: 2px solid #C4C6CB; border-radius: 3px; position: relative; }
-  .camera::after { content: ""; position: absolute; left: 4px; top: 1.5px; width: 6px; height: 6px; border: 2px solid #C4C6CB; border-radius: 50%; box-sizing: border-box; }
+  .hicon { width: 20px; height: 20px; color: #C4C6CB; }
+  .tb-btn:hover .hicon { color: #fff; }
   .shot { position: fixed; inset: 0; pointer-events: none; }
   .catcher { position: fixed; inset: 0; pointer-events: auto; cursor: pointer; }
   .catcher.area { cursor: crosshair; }
-  .dim { position: fixed; border-radius: 4px; box-shadow: 0 0 0 2px #fff, 0 0 0 9999px rgba(23,24,26,.45); pointer-events: none; }
+  .shot-dim { position: fixed; border-radius: 4px; box-shadow: 0 0 0 2px #fff, 0 0 0 9999px rgba(23,24,26,.45); pointer-events: none; }
   .shot-label { position: fixed; display: none; gap: 6px; pointer-events: none; }
   .chip { background: rgba(255,255,255,.95); color: #3F4147; font-size: 12px; font-weight: 500; padding: 5px 8px; border-radius: 6px; }
   .chip.mono { font-family: ui-monospace, 'JetBrains Mono', monospace; color: #17181A; background: #fff; }
@@ -1481,6 +1627,37 @@
   .b-pick { padding: 6px 8px 0; }
   .b-project { width: 100%; height: 36px; border: 0; border-radius: 8px; background: #F6F6F4; padding: 0 8px; font: 600 14px Inter, system-ui, sans-serif; color: #17181A; }
   .c-add.accent { background: #C2410C; color: #fff; }
+  .tb-btn { position: relative; }
+  .tb-btn.on { background: #3A3C41; }
+  .tb-btn.on .hicon { color: #fff; }
+  .badge { position: absolute; top: 6px; right: 5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #C2410C; color: #fff;
+    font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 0 0 2px #17181A; }
+  .tb-text.strong { color: #fff; font-size: 13px; font-weight: 600; }
+  .list-panel { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); width: 420px; max-height: min(480px, calc(100vh - 120px)); display: flex; flex-direction: column;
+    background: #fff; color: #17181A; border-radius: 14px; pointer-events: auto; box-shadow: 0 16px 48px rgba(23,24,26,.2), 0 0 0 1px rgba(23,24,26,.06); overflow: hidden; }
+  .l-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 6px 16px; font-size: 13px; font-weight: 600; color: #5C5F66; }
+  .l-switch { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; font-size: 12px; font-weight: 500; color: #5C5F66; }
+  .l-switch .switch { background: #D4D5D8; }
+  .l-switch[aria-checked="true"] .switch { background: #15803D; }
+  .l-switch[aria-checked="true"] .switch::after { left: 14px; }
+  .l-rows { overflow-y: auto; padding: 2px 8px 8px; }
+  .l-row { display: flex; align-items: center; border-radius: 8px; }
+  .l-row:hover { background: #F6F6F4; }
+  .l-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 9px 8px; border: 0; background: transparent; text-align: left; color: inherit; font-size: 14px; }
+  .l-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .l-state { font-size: 12px; color: #8A8D93; }
+  .l-state.working { color: #1D4ED8; } .l-state.failed { color: #B91C1C; } .l-state.answered { color: #B45309; } .l-state.resolved, .l-state.done { color: #15803D; }
+  .l-pin { width: 16px; height: 16px; flex: none; border-radius: 8px 8px 8px 2px; background: #A9ABB0; }
+  .l-pin.draft { background: transparent; box-shadow: inset 0 0 0 2px #C2410C; }
+  .l-pin.draft.ask { box-shadow: inset 0 0 0 2px #F59E0B; }
+  .l-pin.working { background: #2563EB; } .l-pin.failed { background: #DC2626; } .l-pin.answered { background: #F59E0B; } .l-pin.resolved, .l-pin.done { background: #15803D; }
+  .l-x { width: 28px; height: 28px; margin-right: 4px; border: 0; border-radius: 6px; background: transparent; color: #8A8D93; font-size: 16px; visibility: hidden; }
+  .l-row:hover .l-x, .l-x:focus-visible { visibility: visible; }
+  .l-x:hover { background: #ECECE9; color: #17181A; }
+  .l-empty { padding: 20px 16px 24px; font-size: 13px; color: #8A8D93; }
+  .l-foot { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 16px; border-top: 1px solid #ECECE9; }
+  .tb-send.small { height: 34px; background: #17181A; color: #fff; display: flex; align-items: center; gap: 6px; }
+  .kbd { font: 500 11px ui-monospace, 'JetBrains Mono', monospace; color: #A9ABB0; }
   .toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); max-width: 420px; background: #17181A; color: #fff;
     padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.4; pointer-events: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
   `;
