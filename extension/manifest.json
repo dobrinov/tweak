@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tweak",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Comment on any web page and send the comments to the coding agent on your machine.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -43,10 +43,6 @@
   },
   "commands": {
     "toggle-tweak": {
-      "suggested_key": {
-        "default": "Alt+Shift+C",
-        "mac": "Alt+Shift+C"
-      },
       "description": "Show or hide Tweak on this page"
     }
   },

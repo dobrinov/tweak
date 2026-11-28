@@ -410,7 +410,7 @@ async function toggle(tab) {
 }
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== "toggle-tweak") return;
-  toggle(tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0]);
+  toggle(tab || (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]);
 });
 
 connect();

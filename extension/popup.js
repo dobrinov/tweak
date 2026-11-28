@@ -290,7 +290,7 @@ function shortcutsView() {
       { class: "keys" },
       h("div", { class: "key first" }, h("span", {}, "Show / hide Tweak"), h("kbd", {}, "⌥⇧C")),
       keys.map(([label, key]) => h("div", { class: "key" }, h("span", {}, label), h("kbd", {}, key))),
-      h("p", { class: "note", style: "padding: 12px 0 0" }, "Change ⌥⇧C at chrome://extensions/shortcuts."),
+      h("p", { class: "note", style: "padding: 12px 0 0" }, "⌥⇧C works while the page has focus. To use it from anywhere, set a key at chrome://extensions/shortcuts."),
     ),
   ];
 }
