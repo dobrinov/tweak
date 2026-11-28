@@ -471,14 +471,16 @@
         const el = find(c.selector);
         const pin = h("div", { class: `pin ${c.status} ${c.mode === "ask" ? "ask" : ""}`, role: "img", "aria-label": `Comment ${n}, ${STATUS_TEXT[c.status]}`, "data-id": c.id }, c.status === "draft" ? String(n) : "");
         if (!el) pin.classList.add("orphan");
-        pin.addEventListener("mouseenter", () => showCard(c, pin));
+        pin.addEventListener("mouseenter", () => (cardFor === c.id ? clearTimeout(hideTimer) : !stickyCardOpen() && showCard(c, pin)));
+        pin.addEventListener("mouseleave", scheduleHideCard);
         pin.addEventListener("click", () => showCard(c, pin, true));
         return pin;
       }),
       ...state.retouches.map((r) => {
         const pin = h("div", { class: `pin retouch ${r.status}`, role: "img", "aria-label": `Retouch, ${r.status}`, "data-rid": r.id });
         if (!find(r.selector)) pin.classList.add("orphan");
-        pin.addEventListener("mouseenter", () => showRetouchCard(r, pin));
+        pin.addEventListener("mouseenter", () => (cardFor === r.id ? clearTimeout(hideTimer) : !stickyCardOpen() && showRetouchCard(r, pin)));
+        pin.addEventListener("mouseleave", scheduleHideCard);
         pin.addEventListener("click", () => showRetouchCard(r, pin, true));
         return pin;
       }),
@@ -504,7 +506,43 @@
     }
   }
 
+  // A card opened by hovering a pin closes shortly after the mouse leaves both the pin and the card,
+  // so there's time to cross the gap between them. Clicking or typing in it keeps it open;
+  // clicking elsewhere on the page closes it.
   let cardFor = null;
+  let cardSticky = false;
+  let hideTimer = 0;
+
+  function mountCard(card, sticky) {
+    clearTimeout(hideTimer);
+    cardSticky = sticky;
+    card.addEventListener("mouseenter", () => clearTimeout(hideTimer));
+    card.addEventListener("mouseleave", scheduleHideCard);
+    card.addEventListener("pointerdown", () => (cardSticky = true));
+    card.addEventListener("focusin", () => (cardSticky = true));
+    ui.layer.replaceChildren(card);
+  }
+
+  function scheduleHideCard() {
+    if (cardSticky) return;
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      const card = ui.layer.querySelector(".card.thread");
+      if (!card || cardSticky || state.composer || card.matches(":hover")) return;
+      closeCard();
+    }, 350);
+  }
+
+  // A card the user is working in (clicked, typing, or the Build it form) isn't replaced by hovering another pin.
+  const stickyCardOpen = () => cardSticky && Boolean(ui.layer.querySelector(".card"));
+
+  function closeCard() {
+    clearTimeout(hideTimer);
+    cardFor = null;
+    cardSticky = false;
+    if (!state.composer) ui.layer.replaceChildren();
+  }
+
   function showCard(c, pin, sticky = false) {
     if (state.composer) return;
     cardFor = c.id;
@@ -560,23 +598,13 @@
     const w = card.classList.contains("wide") ? 400 : 320;
     const left = r.right + 8 + w > window.innerWidth - 8 ? r.left - w - 8 : r.right + 8;
     Object.assign(card.style, { left: `${Math.max(8, left)}px`, top: `${Math.max(8, Math.min(r.top, window.innerHeight - 320))}px` });
-    ui.layer.replaceChildren(card);
-    if (!sticky) {
-      const hide = (e) => {
-        if (e.relatedTarget && (card.contains(e.relatedTarget) || pin.contains(e.relatedTarget))) return;
-        if (cardFor === c.id && !state.composer) ui.layer.replaceChildren();
-        cardFor = null;
-      };
-      pin.addEventListener("mouseleave", hide, { once: true });
-      card.addEventListener("mouseleave", hide);
-    }
+    mountCard(card, sticky);
   }
 
   async function act(type, id) {
     const res = await send({ type, id });
     if (res && res.ok === false && res.error) toast(res.error);
-    ui.layer.replaceChildren();
-    cardFor = null;
+    closeCard();
     await refresh();
   }
 
@@ -898,16 +926,7 @@
     const rect = pin.getBoundingClientRect();
     const left = rect.right + 8 + 320 > window.innerWidth - 8 ? rect.left - 328 : rect.right + 8;
     Object.assign(card.style, { left: `${Math.max(8, left)}px`, top: `${Math.max(8, Math.min(rect.top, window.innerHeight - 220))}px` });
-    ui.layer.replaceChildren(card);
-    if (!sticky) {
-      const hide = (e) => {
-        if (e.relatedTarget && (card.contains(e.relatedTarget) || pin.contains(e.relatedTarget))) return;
-        if (cardFor === r.id && !state.composer) ui.layer.replaceChildren();
-        cardFor = null;
-      };
-      pin.addEventListener("mouseleave", hide, { once: true });
-      card.addEventListener("mouseleave", hide);
-    }
+    mountCard(card, sticky);
   }
 
   // ---- screenshots -----------------------------------------------------------
@@ -1470,6 +1489,14 @@
       } else return;
       e.preventDefault();
       e.stopPropagation();
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (state.open && !state.picking && !state.shooting && cardFor && !isOurs(e)) closeCard();
     },
     true,
   );
