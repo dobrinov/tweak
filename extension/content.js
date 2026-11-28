@@ -121,7 +121,7 @@
         ? h("span", { class: "tb-label mono", title: state.project.folder }, state.project.branch || state.project.name)
         : h("span", { class: "tb-label", title: "Edit works only on sites running on your machine" }, "No project");
 
-    ui.toolbar.replaceChildren(
+    const parts = [
       h(
         "button",
         { class: `tb-btn comment ${state.picking ? "on" : ""}`, "aria-label": "Comment (C)", title: "Comment (C)", onclick: () => (state.picking ? stopPicking() : startPicking()) },
@@ -133,7 +133,8 @@
         : null,
       drafts.length ? h("button", { class: "tb-send", title: "Send all drafts (⌘↵)", onclick: sendDrafts }, "Send") : null,
       h("button", { class: "tb-btn close", "aria-label": "Hide Tweak (Esc)", title: "Hide Tweak (Esc)", onclick: close }, "×"),
-    );
+    ];
+    ui.toolbar.replaceChildren(...parts.filter(Boolean));
   }
 
   async function sendDrafts() {

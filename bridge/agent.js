@@ -137,7 +137,8 @@ export function runBatch({ folder, comments, onEvent, claudeBin = process.env.TW
       }
       if (event.type === "assistant") {
         for (const block of event.message?.content || []) {
-          if (block.type !== "tool_use") continue;
+          // StructuredOutput is how the CLI returns the final report, not a step of the work.
+          if (block.type !== "tool_use" || block.name === "StructuredOutput") continue;
           steps += 1;
           const text = describeTool(block);
           const elapsed = Math.round((Date.now() - started) / 1000);
