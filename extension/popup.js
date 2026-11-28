@@ -195,6 +195,7 @@ function shortcutsView() {
     ["Switch Ask / Edit", "Tab"],
     ["Add to batch", "↵"],
     ["Send all drafts", "⌘↵"],
+    ["Screenshot", "S"],
     ["Hold to see before", "B"],
     ["Show resolved", "H"],
     ["Close", "Esc"],

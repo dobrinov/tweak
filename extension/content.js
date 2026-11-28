@@ -15,6 +15,7 @@
     noProject: false,
     comments: new Map(), // id -> comment
     composer: null, // {el, selector, rect}
+    shooting: null, // {kind: "element"|"area", frame, target, stack, drag}
   };
 
   let host, root, ui;
@@ -97,6 +98,7 @@
   }
 
   function close() {
+    if (state.shooting) endShot();
     state.open = false;
     stopPicking();
     closeComposer();
@@ -128,6 +130,11 @@
         "button",
         { class: `tb-btn comment ${state.picking ? "on" : ""}`, "aria-label": "Comment (C)", title: "Comment (C)", onclick: () => (state.picking ? stopPicking() : startPicking()) },
         h("span", { class: "bubble" }),
+      ),
+      h(
+        "button",
+        { class: "tb-btn", "aria-label": "Screenshot (S)", title: "Screenshot (S)", onclick: startShot },
+        h("span", { class: "camera", "aria-hidden": "true" }),
       ),
       label,
       drafts.length
@@ -407,9 +414,373 @@
     setTimeout(() => t.remove(), action ? 8000 : 4000);
   }
 
+  // ---- screenshots -----------------------------------------------------------
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const underCursor = (x, y) => document.elementsFromPoint(x, y).find((n) => n !== host && n !== document.documentElement && n !== document.body);
+
+  async function startShot() {
+    stopPicking();
+    closeComposer();
+    const { frame = true } = await chrome.storage.local.get("frame");
+    state.shooting = { kind: "element", frame, target: null, stack: [], drag: null };
+    ui.toolbar.style.display = "none";
+    ui.pins.style.display = "none";
+    ui.shot = h("div", { class: "shot" });
+    root.append(ui.shot);
+    renderShot();
+  }
+
+  function endShot() {
+    state.shooting = null;
+    ui.shot?.remove();
+    ui.shot = null;
+    ui.toolbar.style.display = "";
+    ui.pins.style.display = "";
+  }
+
+  function renderShot() {
+    const st = state.shooting;
+    if (!st) return;
+    const dim = h("div", { class: "dim" });
+    const label = h("div", { class: "shot-label" });
+    const catcher = h("div", { class: `catcher ${st.kind}` });
+    catcher.addEventListener("mousemove", (e) => {
+      if (st.kind === "element") {
+        const el = underCursor(e.clientX, e.clientY);
+        if (el && el !== st.target) {
+          st.target = el;
+          st.stack = [];
+          drawTarget(dim, label);
+        }
+      } else if (st.drag) {
+        st.drag.x2 = e.clientX;
+        st.drag.y2 = e.clientY;
+        drawArea(dim, label);
+      }
+    });
+    catcher.addEventListener("mousedown", (e) => {
+      if (st.kind !== "area") return;
+      e.preventDefault();
+      st.drag = { x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY };
+      drawArea(dim, label);
+    });
+    catcher.addEventListener("mouseup", () => {
+      if (st.kind !== "area" || !st.drag) return;
+      const { x1, y1, x2, y2 } = st.drag;
+      st.drag = null;
+      const w = Math.abs(x2 - x1);
+      const hgt = Math.abs(y2 - y1);
+      if (w < 8 || hgt < 8) return drawArea(dim, label);
+      shoot({ x: Math.min(x1, x2) + window.scrollX, y: Math.min(y1, y2) + window.scrollY, w, h: hgt }, "area");
+    });
+    catcher.addEventListener("click", () => st.kind === "element" && st.target && shootElement(st.target));
+
+    const mode = (kind, text, icon) =>
+      h(
+        "button",
+        { class: "tb-btn", "aria-pressed": String(st.kind === kind), "aria-label": text, title: text, onclick: () => setKind(kind) },
+        h("span", { class: `ico ${icon}`, "aria-hidden": "true" }),
+      );
+    const frameBtn = h(
+      "button",
+      { class: "frame-btn", role: "switch", "aria-checked": String(st.frame), onclick: toggleFrame },
+      h("span", { class: "switch", "aria-hidden": "true" }),
+      "Frame",
+    );
+    const bar = h(
+      "div",
+      { class: "toolbar capbar", role: "toolbar", "aria-label": "Screenshot" },
+      mode("area", "Area: drag over the page", "ico-area"),
+      mode("element", "Element: click one (↑ parent, ↓ child)", "ico-element"),
+      h("button", { class: "tb-btn", "aria-label": "Whole page", title: "Whole page", onclick: shootPage }, h("span", { class: "ico ico-page", "aria-hidden": "true" })),
+      h("span", { class: "sep", "aria-hidden": "true" }),
+      frameBtn,
+      h("button", { class: "tb-btn close", "aria-label": "Cancel (Esc)", title: "Cancel (Esc)", onclick: endShot }, "×"),
+    );
+    ui.shot.replaceChildren(dim, label, catcher, bar);
+    if (st.kind === "area") drawArea(dim, label);
+    else if (st.target) drawTarget(dim, label);
+    else dim.style.display = "none";
+  }
+
+  function setKind(kind) {
+    state.shooting.kind = kind;
+    state.shooting.drag = null;
+    renderShot();
+  }
+
+  async function toggleFrame() {
+    state.shooting.frame = !state.shooting.frame;
+    await chrome.storage.local.set({ frame: state.shooting.frame });
+    renderShot();
+  }
+
+  function describe(el) {
+    const tag = el.tagName.toLowerCase();
+    if (el.id) return `${tag}#${el.id}`;
+    const cls = [...el.classList].find((c) => /^[\w-]+$/.test(c));
+    return cls ? `${tag}.${cls}` : tag;
+  }
+
+  function placeLabel(label, left, top, text) {
+    label.replaceChildren(h("span", { class: "chip mono" }, text), state.shooting.kind === "element" ? h("span", { class: "chip" }, "↑ parent · ↓ child") : null);
+    label.style.display = "flex";
+    label.style.left = `${Math.max(8, left)}px`;
+    label.style.top = `${top > 40 ? top - 34 : top + 8}px`;
+  }
+
+  function drawTarget(dim, label) {
+    const el = state.shooting.target;
+    const r = el.getBoundingClientRect();
+    Object.assign(dim.style, { display: "block", left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    placeLabel(label, r.left, r.top, `${describe(el)} · ${Math.round(r.width)}×${Math.round(r.height)}`);
+  }
+
+  function drawArea(dim, label) {
+    const d = state.shooting.drag;
+    if (!d) {
+      // Whole screen dimmed until a drag starts.
+      Object.assign(dim.style, { display: "block", left: "50%", top: "50%", width: "0px", height: "0px" });
+      label.style.display = "none";
+      return;
+    }
+    const left = Math.min(d.x1, d.x2);
+    const top = Math.min(d.y1, d.y2);
+    const w = Math.abs(d.x2 - d.x1);
+    const hgt = Math.abs(d.y2 - d.y1);
+    Object.assign(dim.style, { display: "block", left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${hgt}px` });
+    placeLabel(label, left, top, `${Math.round(w)}×${Math.round(hgt)}`);
+  }
+
+  function shotKey(e) {
+    const st = state.shooting;
+    const key = e.key;
+    if (key === "Escape") endShot();
+    else if (st.kind === "element" && st.target && key === "ArrowUp") {
+      const parent = st.target.parentElement;
+      if (parent && parent !== document.documentElement) {
+        st.stack.push(st.target);
+        st.target = parent;
+      }
+    } else if (st.kind === "element" && st.target && key === "ArrowDown") {
+      const child = st.stack.pop() || st.target.firstElementChild;
+      if (child) st.target = child;
+    } else if (key === "Enter" && st.target && st.kind === "element") return shootElement(st.target);
+    else return false;
+    if (state.shooting) renderShot();
+    return true;
+  }
+
+  function shootElement(el) {
+    const r = el.getBoundingClientRect();
+    shoot({ x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height }, describe(el).replace(/^\w+[.#]/, ""));
+  }
+
+  function shootPage() {
+    const doc = document.documentElement;
+    shoot({ x: window.scrollX, y: 0, w: doc.clientWidth, h: Math.max(doc.scrollHeight, document.body?.scrollHeight || 0) }, location.hostname || "page");
+  }
+
+  // Elements that would repeat in every slice of a stitched capture.
+  function hideFixed(hidden) {
+    for (const el of document.body.querySelectorAll("*")) {
+      const pos = getComputedStyle(el).position;
+      if (pos === "fixed" || pos === "sticky") {
+        hidden.push([el, el.style.visibility]);
+        el.style.visibility = "hidden";
+      }
+    }
+  }
+
+  const loadImage = (src) =>
+    new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
+
+  // Captures a region given in page coordinates, scrolling and stitching when it is taller than the window.
+  async function grab(region) {
+    const dpr = window.devicePixelRatio;
+    const vh = window.innerHeight;
+    const vw = document.documentElement.clientWidth;
+    const sx0 = window.scrollX;
+    const sy0 = window.scrollY;
+    const left = Math.max(region.x, sx0);
+    const right = Math.min(region.x + region.w, sx0 + vw);
+    const top = Math.max(0, region.y);
+    const height = Math.min(region.y + region.h - top, Math.floor(30000 / dpr)); // canvas size limit
+    const bottom = top + height;
+    const width = right - left;
+    if (width < 2 || height < 2) throw new Error("Nothing to capture there.");
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const ctx = canvas.getContext("2d");
+    const fits = top >= sy0 && bottom <= sy0 + vh;
+    const hidden = [];
+    let y = top;
+    let lastAt = 0;
+    try {
+      for (let slice = 0; y < bottom - 0.5 && slice < 200; slice++) {
+        if (!fits) window.scrollTo({ left: sx0, top: y, behavior: "instant" });
+        if (slice === 1) hideFixed(hidden);
+        await nextFrame();
+        const wait = 550 - (Date.now() - lastAt); // Chrome allows about two captures a second
+        if (wait > 0) await sleep(wait);
+        const res = await send({ type: "captureViewport" });
+        lastAt = Date.now();
+        if (!res?.ok) throw new Error(res?.error || "Chrome didn't allow the capture.");
+        const img = await loadImage(res.data);
+        const ratio = img.width / window.innerWidth;
+        const vy = window.scrollY;
+        const sliceTop = Math.max(y, vy);
+        const sliceBottom = Math.min(bottom, vy + vh);
+        if (sliceBottom <= sliceTop) break;
+        ctx.drawImage(
+          img,
+          (left - window.scrollX) * ratio,
+          (sliceTop - vy) * ratio,
+          width * ratio,
+          (sliceBottom - sliceTop) * ratio,
+          0,
+          Math.round((sliceTop - top) * dpr),
+          canvas.width,
+          Math.round((sliceBottom - sliceTop) * dpr),
+        );
+        y = sliceBottom;
+        if (fits) break;
+      }
+    } finally {
+      for (const [el, v] of hidden) el.style.visibility = v;
+      window.scrollTo({ left: sx0, top: sy0, behavior: "instant" });
+    }
+    return canvas;
+  }
+
+  // Draws a browser window (dots and an address bar with the site) around the picture.
+  function framed(src) {
+    const d = window.devicePixelRatio;
+    const pad = 40 * d;
+    const bar = 36 * d;
+    const canvas = document.createElement("canvas");
+    canvas.width = src.width + pad * 2;
+    canvas.height = src.height + bar + pad * 2;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#E4E2DC";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const win = [pad, pad, src.width, src.height + bar, 10 * d];
+    ctx.save();
+    ctx.shadowColor = "rgba(23,24,26,.22)";
+    ctx.shadowBlur = 24 * d;
+    ctx.shadowOffsetY = 8 * d;
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.roundRect(...win);
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(...win);
+    ctx.clip();
+    ctx.fillStyle = "#F1F0EC";
+    ctx.fillRect(pad, pad, src.width, bar);
+    ["#E0605A", "#E2B33F", "#5BB65A"].forEach((c, i) => {
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.arc(pad + (18 + i * 18) * d, pad + bar / 2, 5.5 * d, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    const pillW = Math.min(420 * d, src.width - 160 * d);
+    if (pillW > 60 * d) {
+      const px = pad + (src.width - pillW) / 2;
+      ctx.fillStyle = "#E3E2DD";
+      ctx.beginPath();
+      ctx.roundRect(px, pad + 7 * d, pillW, bar - 14 * d, 11 * d);
+      ctx.fill();
+      ctx.fillStyle = "#6B6E75";
+      ctx.font = `500 ${12 * d}px Inter, system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(location.host || location.href, px + pillW / 2, pad + bar / 2, pillW - 24 * d);
+    }
+    ctx.drawImage(src, pad, pad + bar);
+    ctx.restore();
+    return canvas;
+  }
+
+  async function shoot(region, label) {
+    const frame = state.shooting?.frame;
+    endShot();
+    host.style.visibility = "hidden";
+    let data;
+    try {
+      const canvas = await grab(region);
+      data = (frame ? framed(canvas) : canvas).toDataURL("image/png");
+    } catch (err) {
+      host.style.visibility = "";
+      return toast(err.message || "Couldn't take the screenshot.");
+    }
+    host.style.visibility = "";
+    const day = new Date().toISOString().slice(0, 10);
+    const res = await send({ type: "saveShot", name: `${label}-${day}.png`, data });
+    if (!res?.ok) return toast("Couldn't save the screenshot.");
+    showSaved(data, res);
+  }
+
+  function showSaved(data, res) {
+    root.querySelector(".saved")?.remove();
+    const copy = h(
+      "button",
+      {
+        class: "icon-btn",
+        "aria-label": "Copy image",
+        title: "Copy image",
+        onclick: async () => {
+          try {
+            const blob = await (await fetch(data)).blob();
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            toast("Copied.");
+          } catch {
+            toast("This page doesn't allow copying images. Use the saved file instead.");
+          }
+        },
+      },
+      h("span", { class: "ico ico-copy", "aria-hidden": "true" }),
+    );
+    const finder = res.path
+      ? h(
+          "button",
+          { class: "icon-btn", "aria-label": "Show in Finder", title: "Show in Finder", onclick: () => send({ type: "reveal", path: res.path }) },
+          h("span", { class: "ico ico-folder", "aria-hidden": "true" }),
+        )
+      : null;
+    const card = h(
+      "div",
+      { class: "saved", role: "status" },
+      h("div", { class: "saved-preview" }, h("img", { src: data, alt: "Screenshot preview" })),
+      h(
+        "div",
+        { class: "saved-row" },
+        h("div", { class: "saved-text" }, h("strong", {}, `Saved to ${res.folder}`), h("span", { class: "saved-name" }, res.name)),
+        copy,
+        finder,
+        h("button", { class: "icon-btn", "aria-label": "Close", title: "Close", onclick: () => card.remove() }, "×"),
+      ),
+    );
+    root.append(card);
+    let timer = setTimeout(() => card.remove(), 10000);
+    card.addEventListener("mouseenter", () => clearTimeout(timer));
+    card.addEventListener("mouseleave", () => (timer = setTimeout(() => card.remove(), 4000)));
+  }
+
   // ---- before / after --------------------------------------------------------
 
-  const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  // Two frames so a style change has painted; the timeout covers tabs where frames are paused.
+  const nextFrame = () =>
+    Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, 120))]);
 
   // Screenshots the part of the element that is on screen, with Tweak's own UI hidden.
   async function capture(el, id, which) {
@@ -561,6 +932,13 @@
     (e) => {
       // Keys typed inside our own UI (the comment box) are handled there.
       if (!state.open || isOurs(e) || isTyping(e) || e.altKey) return;
+      if (state.shooting) {
+        if (shotKey(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
       const key = e.key.toLowerCase();
       if (key === "escape") {
         if (state.composer) closeComposer();
@@ -569,6 +947,7 @@
       } else if (key === "enter" && (e.metaKey || e.ctrlKey)) sendDrafts();
       else if (e.metaKey || e.ctrlKey) return;
       else if (key === "c") state.picking ? stopPicking() : startPicking();
+      else if (key === "s") startShot();
       else if (key === "h") {
         state.showResolved = !state.showResolved;
         render();
@@ -705,6 +1084,38 @@
   .before-img { position: fixed; box-shadow: 0 0 0 2px #C2410C, 0 8px 24px rgba(23,24,26,.2); background: #fff; }
   .toast.has-action { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
   .toast-btn { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: #fff; color: #17181A; font-size: 12px; font-weight: 600; }
+  .camera { width: 18px; height: 13px; border: 2px solid #C4C6CB; border-radius: 3px; position: relative; }
+  .camera::after { content: ""; position: absolute; left: 4px; top: 1.5px; width: 6px; height: 6px; border: 2px solid #C4C6CB; border-radius: 50%; box-sizing: border-box; }
+  .shot { position: fixed; inset: 0; pointer-events: none; }
+  .catcher { position: fixed; inset: 0; pointer-events: auto; cursor: pointer; }
+  .catcher.area { cursor: crosshair; }
+  .dim { position: fixed; border-radius: 4px; box-shadow: 0 0 0 2px #fff, 0 0 0 9999px rgba(23,24,26,.45); pointer-events: none; }
+  .shot-label { position: fixed; display: none; gap: 6px; pointer-events: none; }
+  .chip { background: rgba(255,255,255,.95); color: #3F4147; font-size: 12px; font-weight: 500; padding: 5px 8px; border-radius: 6px; }
+  .chip.mono { font-family: ui-monospace, 'JetBrains Mono', monospace; color: #17181A; background: #fff; }
+  .capbar .tb-btn[aria-pressed="true"] { background: #3A3C41; }
+  .sep { width: 1px; height: 24px; background: #3A3C41; margin: 0 6px; }
+  .ico { display: block; width: 18px; height: 18px; position: relative; }
+  .ico-area { border: 2px dashed #C4C6CB; border-radius: 2px; }
+  .ico-element { width: 18px; height: 13px; border: 2px solid #C4C6CB; border-radius: 3px; }
+  .ico-page { width: 13px; height: 18px; border: 2px solid #C4C6CB; border-radius: 3px; }
+  [aria-pressed="true"] > .ico { border-color: #fff; }
+  .frame-btn { height: 44px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: #fff; font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 8px; }
+  .switch { width: 28px; height: 16px; border-radius: 8px; background: #3A3C41; position: relative; }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 6px; background: #fff; transition: left .12s; }
+  .frame-btn[aria-checked="true"] .switch { background: #C2410C; }
+  .frame-btn[aria-checked="true"] .switch::after { left: 14px; }
+  .saved { position: fixed; right: 24px; bottom: 24px; width: 360px; background: #fff; border-radius: 14px; overflow: hidden; pointer-events: auto;
+    box-shadow: 0 16px 48px rgba(23,24,26,.24), 0 0 0 1px rgba(23,24,26,.06); }
+  .saved-preview { background: #E4E2DC; padding: 16px; display: flex; justify-content: center; }
+  .saved-preview img { max-width: 100%; max-height: 200px; border-radius: 4px; }
+  .saved-row { display: flex; align-items: center; gap: 4px; padding: 12px 8px 12px 16px; }
+  .saved-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+  .saved-name { font: 12px ui-monospace, 'JetBrains Mono', monospace; color: #8A8D93; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icon-btn { width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: #3F4147; font-size: 18px; display: flex; align-items: center; justify-content: center; }
+  .icon-btn:hover { background: #F3F3F1; }
+  .ico-copy { width: 12px; height: 12px; border: 2px solid #3F4147; border-radius: 2px; box-shadow: 3px -3px 0 -1px #fff, 3px -3px 0 1px #3F4147; }
+  .ico-folder { width: 16px; height: 12px; border: 2px solid #3F4147; border-radius: 2px 3px 3px 3px; }
   .toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); max-width: 420px; background: #17181A; color: #fff;
     padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.4; pointer-events: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
   `;

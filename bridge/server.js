@@ -6,9 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { resolveProject } from "./project.js";
 import { runBatch } from "./agent.js";
+import { saveScreenshot, reveal } from "./files.js";
 
 export const DEFAULT_PORT = 47321;
-const VERSION = "0.2.0";
+const VERSION = "0.4.0";
 // Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
 const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 
@@ -72,6 +73,17 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
               },
             });
             for (const c of comments) running.set(c.id, runner);
+            break;
+          }
+          case "saveScreenshot": {
+            const { path: file, folder } = await saveScreenshot(msg);
+            log(`screenshot: ${file}`);
+            reply({ type: "saved", path: file, folder });
+            break;
+          }
+          case "reveal": {
+            reveal(msg.path);
+            reply({ type: "ok" });
             break;
           }
           case "stop": {

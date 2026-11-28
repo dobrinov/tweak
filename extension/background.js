@@ -52,15 +52,18 @@ async function blobToDataUrl(blob) {
 const MAX_IMAGE_WIDTH = 1600;
 
 // Screenshots the visible tab and crops it to the element's box (CSS px × devicePixelRatio).
-async function captureElement(windowId, rect, dpr) {
-  let shot;
+async function captureTab(windowId) {
   try {
-    shot = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+    return await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
   } catch {
     // Chrome allows about two captures a second; try once more.
     await new Promise((r) => setTimeout(r, 600));
-    shot = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+    return chrome.tabs.captureVisibleTab(windowId, { format: "png" });
   }
+}
+
+async function captureElement(windowId, rect, dpr) {
+  const shot = await captureTab(windowId);
   const bitmap = await createImageBitmap(await (await fetch(shot)).blob());
   const sx = Math.max(0, Math.round(rect.x * dpr));
   const sy = Math.max(0, Math.round(rect.y * dpr));
@@ -288,6 +291,25 @@ async function handle(msg, sender) {
       await updateComment(msg.id, msg.which === "before" ? { hasBefore: true, beforeRect: msg.rect } : { hasAfter: true, afterRect: msg.rect });
       return { ok: true };
     }
+    case "captureViewport": {
+      if (sender.tab?.windowId == null) return { ok: false };
+      try {
+        return { ok: true, data: await captureTab(sender.tab.windowId) };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    }
+    case "saveShot": {
+      if (connected) {
+        const res = await request({ type: "saveScreenshot", name: msg.name, data: msg.data }, 30000);
+        if (res.type === "saved") return { ok: true, path: res.path, folder: res.folder, name: res.path.split(/[\\/]/).pop() };
+      }
+      // No bridge: fall back to the browser's Downloads folder.
+      await chrome.downloads.download({ url: msg.data, filename: msg.name, conflictAction: "uniquify" });
+      return { ok: true, folder: "Downloads", name: msg.name };
+    }
+    case "reveal":
+      return request({ type: "reveal", path: msg.path });
     case "getImages": {
       const keys = [imgKey(msg.id, "before"), imgKey(msg.id, "after")];
       const got = await chrome.storage.local.get(keys);

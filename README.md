@@ -5,7 +5,7 @@ Comment on a web page and send the comments to Claude Code running on your machi
 - Design: https://claude.ai/artifact/UFmGMhCky7pFKxjb1g4G5c
 - Build spec: https://claude.ai/artifact/4byo2U59xK5g4YUWbLBQio
 
-Built so far: Edit and Ask comments, the toolbar popup, and before/after. Screenshots and Retouch come next (see the build order in the spec).
+Built so far: Edit and Ask comments, the toolbar popup, before/after, and screenshots. Retouch comes next (see the build order in the spec).
 
 ## Try it
 
@@ -36,11 +36,14 @@ The toolbar icon opens the popup: the project for this site (switch to **No proj
 
 Before/after: when you add an Edit draft, Tweak takes a picture of the element. When the agent is done and the page shows the change (your dev server reloads it, or you click **Reload** in the toast), it takes the after picture. Open a finished comment to flip between **Before** and **After**, or hold **B** on the page to lay the before pictures over it.
 
+Screenshots: press **S** (or the camera on the toolbar). Pick **Area** (drag), **Element** (hover, **↑**/**↓** for parent/child, click) or the **whole page** (scrolled and stitched; fixed headers appear once). **Frame** puts it in a browser window. It's saved to your Desktop by the bridge (to Downloads if the bridge isn't running); the card that appears can copy it or show it in Finder.
+
 Pins: orange outline = draft (amber for Ask), blue = working (hover for progress and Stop), amber = answered, red = failed (Retry), green = resolved (shown briefly, then hidden; **H** shows them).
 
 ## How it works
 
 - `bridge/` — a WebSocket server on `127.0.0.1:47321`. It only accepts connections from Chrome extensions. For a localhost URL it finds the process listening on the port, its folder, and the git worktree and branch (`bridge/project.js`). A batch of comments becomes one `claude -p` run in that worktree, with progress streamed back and a per-comment result (`bridge/agent.js`). Each run gets only the tools its mode needs (`--tools`), and no MCP servers.
+- `bridge/files.js` — saves screenshots to the Desktop with safe, unique names; only files it saved can be revealed.
 - `extension/` — Manifest V3. The service worker holds the bridge connection and stores comments in `chrome.storage.local`. If the bridge is down, sent comments wait as queued and go out when it is back. The content script draws everything in a closed shadow root.
 
 ## Tests

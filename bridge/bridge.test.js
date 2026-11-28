@@ -148,3 +148,25 @@ test("each mode gets only the tools it needs", async () => {
   assert.equal(toolsFor({ hasCode: true, editsAllowed: false }), "Read,Glob,Grep");
   assert.equal(toolsFor({ hasCode: true, editsAllowed: true }), "Read,Edit,Write,Glob,Grep");
 });
+
+test("screenshots are saved with safe, unique names and only those can be revealed", async () => {
+  const { mkdtemp, readdir } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const { saveScreenshot, safeName, reveal } = await import("./files.js");
+  const dir = await mkdtemp(path.join(os.tmpdir(), "tweak-shots-"));
+  process.env.TWEAK_SAVE_DIR = dir;
+  try {
+    assert.equal(safeName("../../etc/passwd"), "passwd.png");
+    assert.equal(safeName("div.kpi-row 2026-11-28.png"), "div.kpi-row-2026-11-28.png");
+    const png = "data:image/png;base64," + Buffer.from("fake").toString("base64");
+    const a = await saveScreenshot({ name: "kpi-row.png", data: png });
+    const b = await saveScreenshot({ name: "kpi-row.png", data: png });
+    assert.equal(path.dirname(a.path), dir);
+    assert.ok(b.path.endsWith("kpi-row-2.png"));
+    assert.deepEqual((await readdir(dir)).sort(), ["kpi-row-2.png", "kpi-row.png"]);
+    await assert.rejects(() => saveScreenshot({ name: "x", data: "data:text/html;base64,AAAA" }));
+    assert.throws(() => reveal("/etc/hosts"), /Can only show/);
+  } finally {
+    delete process.env.TWEAK_SAVE_DIR;
+  }
+});
