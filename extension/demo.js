@@ -336,13 +336,15 @@ export function mountDemo(container, { autoplay = true } = {}) {
   });
   const chaptersRow = h("div", { class: "d-chapters" }, pauseBtn, h("div", { class: "d-ch-grid" }, chapterEls.map((c) => c.btn)));
 
-  const root = h("div", { class: "demo" }, head, wrap, chaptersRow);
+  const small = h("p", { class: "d-small", hidden: true }, "The demo is easier to follow, and to try, on a wider screen.");
+  const root = h("div", { class: "demo" }, head, wrap, small, chaptersRow);
   container.replaceChildren(root);
 
   // Scale the fixed-size stage to the width it's given.
   const ro = new ResizeObserver(() => {
     const s = Math.min(1, wrap.clientWidth / W);
     stage.style.transform = `scale(${s})`;
+    small.hidden = s >= 0.6;
     wrap.style.height = `${Math.round(H * s)}px`;
   });
   ro.observe(wrap);
@@ -547,7 +549,10 @@ export function mountDemo(container, { autoplay = true } = {}) {
       const k = counts[p.el] || 0;
       counts[p.el] = k + 1;
       const r = rects[p.el];
-      pinPos[p.id] = p.el === "nav" ? [r[0] - 30 - k * 26, r[1] + 8] : [r[0] - 6 + k * 26, r[1] - 12];
+      // Pins sit on a corner of what they're about: the cart icon's left, the product grid's top right
+      // (its top left is right under the button), everything else's top left.
+      pinPos[p.id] =
+        p.el === "nav" ? [r[0] - 30 - k * 26, r[1] + 8] : p.el === "cards" ? [r[0] + r[2] - 20 - k * 26, r[1] - 12] : [r[0] - 6 + k * 26, r[1] - 12];
     }
     const sig = v.pins.map((p) => `${p.id}:${p.status}:${pinPos[p.id]}`).join("|") + (auto ? "a" : "p");
     if (sig !== pinsSig) {
@@ -630,8 +635,9 @@ export function mountDemo(container, { autoplay = true } = {}) {
 
   function buildComposer(el, r) {
     const auto = st.mode === "auto";
-    const x = Math.min(W - 316, r[0] + (el === "cards" ? 200 : r[2]) + 16);
-    const y = Math.min(368, Math.max(60, r[1]));
+    // Beside the element, never over it. The product grid has no room beside it, so its box goes above, over the illustration.
+    const x = el === "cards" ? W - 316 : Math.min(W - 316, r[0] + r[2] + 16);
+    const y = el === "cards" ? 130 : Math.min(368, Math.max(60, r[1]));
     const setAsk = (ask) => {
       if (auto) return;
       st.ask = ask;
@@ -712,8 +718,8 @@ export function mountDemo(container, { autoplay = true } = {}) {
 
   // Beside what it's about, so the change itself stays in view.
   function buildCard(p, [px, py], r, closable) {
-    const x = p.el === "nav" ? W - 356 : Math.min(W - 356, (p.el === "cards" ? px + 36 : r[0] + r[2]) + 16);
-    const y = p.el === "nav" ? 100 : Math.min(300, Math.max(60, py));
+    const x = p.el === "nav" || p.el === "cards" ? W - 356 : Math.min(W - 356, r[0] + r[2] + 16);
+    const y = p.el === "nav" ? 100 : p.el === "cards" ? 120 : Math.min(300, Math.max(60, py));
     return h(
       "div",
       { class: `d-card ${p.status}`, style: `left:${x}px;top:${y}px` },

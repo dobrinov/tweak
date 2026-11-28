@@ -5,7 +5,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ["site/**", "extension/demo.js", "extension/demo.css", "extension/icons/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "extension/demo.js", "extension/demo.css", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -30,7 +30,6 @@ jobs:
           mkdir _site
           cp -R site/. _site/
           cp extension/demo.js extension/demo.css _site/
-          cp extension/icons/32.png _site/icon.png
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

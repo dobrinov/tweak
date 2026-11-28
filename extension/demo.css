@@ -1,6 +1,7 @@
 /* The simulated demo (demo.js), shared by the welcome page and the website. */
-.demo, .demo * { box-sizing: border-box; }
-.demo button { font: inherit; cursor: pointer; }
+/* Zero specificity, so each demo class below sets its own font size. */
+:where(.demo, .demo *) { box-sizing: border-box; }
+:where(.demo button) { font: inherit; cursor: pointer; }
 .demo [hidden] { display: none !important; }
 
 .demo { width: 100%; max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
@@ -120,6 +121,7 @@
 
 .d-cursor { position: absolute; z-index: 9; pointer-events: none; transition: left .7s cubic-bezier(.4,0,.2,1), top .7s cubic-bezier(.4,0,.2,1); filter: drop-shadow(0 2px 3px rgba(0,0,0,.25)); }
 
+.d-small { margin: 0; font-size: 13px; color: #5C5F66; }
 .d-chapters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .d-pause { width: 36px; height: 36px; flex: none; border: 0; border-radius: 18px; background: #17181A; color: #fff; display: flex; align-items: center; justify-content: center; }
 .d-ch-grid { flex: 1 1 400px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
