@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acme Billing — Dashboard</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; color: #17181A; display: flex; min-height: 100vh; }
+    nav { width: 200px; border-right: 1px solid #ECECE9; padding: 24px 16px; }
+    nav a { display: block; padding: 8px 12px; color: #5C5F66; text-decoration: none; border-radius: 8px; }
+    nav a.active { background: #F3F3F1; color: #17181A; font-weight: 600; }
+    main { flex: 1; padding: 32px 40px; }
+    header { display: flex; align-items: center; justify-content: space-between; }
+    .new { height: 40px; padding: 0 18px; border: 0; border-radius: 8px; background: #2B4ACB; color: #fff; font-weight: 600; }
+    .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 24px 0; }
+    .kpi { border: 1px solid #ECECE9; border-radius: 12px; padding: 20px 28px; }
+    .kpi small { color: #5C5F66; }
+    .kpi strong { display: block; font-size: 30px; margin-top: 8px; }
+    table { width: 100%; border-collapse: collapse; border: 1px solid #ECECE9; }
+    th, td { text-align: left; padding: 14px 20px; border-bottom: 1px solid #F3F3F1; }
+    th { color: #5C5F66; font-weight: 500; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <nav>
+    <strong style="display:block;padding:0 12px 20px">Acme Billing</strong>
+    <a class="active" href="#">Dashboard</a>
+    <a href="#">Invoices</a>
+    <a href="#">Customers</a>
+  </nav>
+  <main>
+    <header>
+      <h1>Good morning</h1>
+      <button class="new">New invoice</button>
+    </header>
+    <section class="kpis">
+      <div class="kpi"><small>Outstanding</small><strong>$48,210</strong></div>
+      <div class="kpi"><small>Paid this month</small><strong>$122,904</strong></div>
+      <div class="kpi"><small>Overdue</small><strong>$6,480</strong></div>
+    </section>
+    <table>
+      <thead><tr><th>Customer</th><th>Number</th><th>Due</th><th>Amount</th></tr></thead>
+      <tbody>
+        <tr><td>Harbor &amp; Co</td><td>INV-1042</td><td>Dec 02</td><td>$3,200</td></tr>
+        <tr><td>Fieldstone</td><td>INV-1041</td><td>Nov 30</td><td>$860</td></tr>
+        <tr><td>Oakline Studio</td><td>INV-1040</td><td>Nov 28</td><td>$12,400</td></tr>
+      </tbody>
+    </table>
+  </main>
+</body>
+</html>

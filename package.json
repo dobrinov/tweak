@@ -1,0 +1,21 @@
+{
+  "name": "tweak",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Comment on a web page and send the comments to your local coding agent.",
+  "type": "module",
+  "bin": {
+    "tweak": "bridge/cli.js"
+  },
+  "scripts": {
+    "bridge": "node bridge/cli.js connect",
+    "demo": "cd demo && python3 -m http.server 3000",
+    "test": "node --test bridge/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,109 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import http from "node:http";
+import { fileURLToPath } from "node:url";
+import WebSocket from "ws";
+import { localPort, resolveProject } from "./project.js";
+import { buildPrompt, runBatch } from "./agent.js";
+import { startServer } from "./server.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fake = path.join(here, "fake-claude.js");
+
+test("localPort only accepts local hosts", () => {
+  assert.equal(localPort("http://localhost:3000/dashboard"), 3000);
+  assert.equal(localPort("http://127.0.0.1:5173/"), 5173);
+  assert.equal(localPort("http://localhost/"), 80);
+  assert.equal(localPort("https://northwind.example/pricing"), null);
+  assert.equal(localPort("not a url"), null);
+});
+
+test("buildPrompt includes every comment and trims long HTML", () => {
+  const prompt = buildPrompt([
+    { id: "a", text: "Make it red", mode: "edit", selector: "h1", html: "<h1>Hi</h1>", url: "http://localhost:3000/" },
+    { id: "b", text: "Why?", mode: "ask", selector: "p", html: "x".repeat(5000), url: "http://localhost:3000/" },
+  ]);
+  assert.match(prompt, /<comment id="a" mode="Edit">/);
+  assert.match(prompt, /<comment id="b" mode="Ask">/);
+  assert.match(prompt, /…\(trimmed\)/);
+});
+
+test("runBatch reports progress then a result per comment", async () => {
+  const events = [];
+  await new Promise((resolve) => {
+    runBatch({
+      folder: here,
+      claudeBin: fake,
+      comments: [{ id: "a", text: "t", selector: "h1", html: "", url: "" }, { id: "b", text: "t", selector: "h2", html: "", url: "" }],
+      onEvent: (ev) => {
+        events.push(ev);
+        if (events.filter((e) => e.type === "done").length === 2) resolve();
+      },
+    });
+  });
+  const progress = events.filter((e) => e.type === "progress");
+  assert.deepEqual([...new Set(progress.map((e) => e.text))], ["Reading index.html", "Editing index.html"]);
+  assert.deepEqual(events.filter((e) => e.type === "done").map((e) => e.commentId).sort(), ["a", "b"]);
+});
+
+test("runBatch marks comments failed when the agent errors", async () => {
+  process.env.FAKE_CLAUDE_FAIL = "1";
+  try {
+    const failed = await new Promise((resolve) => {
+      runBatch({
+        folder: here,
+        claudeBin: fake,
+        comments: [{ id: "a", text: "t", selector: "h1", html: "", url: "" }],
+        onEvent: (ev) => ev.type === "failed" && resolve(ev),
+      });
+    });
+    assert.equal(failed.commentId, "a");
+    assert.match(failed.reason, /error_during_execution/);
+  } finally {
+    delete process.env.FAKE_CLAUDE_FAIL;
+  }
+});
+
+test("server resolves a localhost project and runs a batch end to end", async () => {
+  // A real HTTP server in this repo stands in for the user's dev server.
+  const site = http.createServer((_, res) => res.end("ok"));
+  await new Promise((r) => site.listen(0, "127.0.0.1", r));
+  const sitePort = site.address().port;
+  const url = `http://localhost:${sitePort}/`;
+
+  const project = await resolveProject(url);
+  assert.ok(project, "project found");
+  assert.equal(project.port, sitePort);
+  assert.equal(project.folder, path.resolve(here, ".."));
+
+  const wss = await startServer({
+    port: 0,
+    log: () => {},
+    run: (opts) => runBatch({ ...opts, claudeBin: fake }),
+  });
+  const ws = new WebSocket(`ws://127.0.0.1:${wss.address().port}`);
+  const got = [];
+  const done = new Promise((resolve) =>
+    ws.on("message", (raw) => {
+      const msg = JSON.parse(raw);
+      got.push(msg);
+      if (msg.type === "hello") ws.send(JSON.stringify({ id: 1, type: "sendBatch", url, comments: [{ id: "x", text: "Bigger title", mode: "edit", selector: "h1", html: "<h1>Hi</h1>", url }] }));
+      if (msg.type === "done") resolve();
+    }),
+  );
+  await done;
+  assert.ok(got.some((m) => m.type === "accepted" && m.replyTo === 1));
+  assert.ok(got.some((m) => m.type === "progress" && m.commentId === "x"));
+  ws.close();
+  wss.close();
+  site.close();
+});
+
+test("server refuses web page origins", async () => {
+  const wss = await startServer({ port: 0, log: () => {} });
+  const ws = new WebSocket(`ws://127.0.0.1:${wss.address().port}`, { origin: "https://evil.example" });
+  const err = await new Promise((resolve) => ws.on("error", resolve));
+  assert.match(err.message, /401|Unexpected server response/);
+  wss.close();
+});
