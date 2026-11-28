@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tweak — your coding agent, directly in the browser</title>
+  <meta name="description" content="A Chrome extension for Claude Code. Point at any part of your running app, ask which component renders it and how it works, or hand the agent a task.">
+  <meta property="og:title" content="Tweak — your coding agent, directly in the browser">
+  <meta property="og:description" content="Point at any part of your running app. Ask which component renders it and how it works, or hand Claude Code a task.">
+  <link rel="icon" href="icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="demo.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-row">
+      <a class="brand" href="#top"><span class="logo" aria-hidden="true"></span>Tweak</a>
+      <nav aria-label="Main" class="links">
+        <a href="#how">How it works</a>
+        <a href="#ask">Ask</a>
+        <a href="#features">Features</a>
+        <a href="#local">Runs locally</a>
+      </nav>
+      <span class="flex"></span>
+      <a class="btn accent small" href="#install">Install</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero wrap">
+      <span class="pill">A Chrome extension for Claude Code</span>
+      <h1>Your coding agent, directly in the browser.</h1>
+      <p class="lead">Point at any part of your running app. Ask which component renders it and how it works, or hand Claude Code a task. It finds the code, makes the change, and your page reloads.</p>
+      <div class="ctas">
+        <a class="btn accent" href="#install">Install Tweak</a>
+        <a class="btn outline" href="#demo">Try the demo</a>
+      </div>
+    </section>
+
+    <section id="demo" class="demo-section wrap" aria-label="Live demo">
+      <div id="demo-mount"></div>
+    </section>
+
+    <section id="how" class="band">
+      <div class="wrap section">
+        <div class="heading">
+          <span class="kicker">HOW IT WORKS</span>
+          <h2>Start from the screen, not the file tree.</h2>
+          <p>You know what you're looking at, not where it lives. Tweak hands the agent the element, the page and the repo behind it, so you skip the hunt through the codebase.</p>
+        </div>
+        <div class="grid3">
+          <div class="how">
+            <div class="how-top"><span class="num">1</span><span class="pin draft"></span></div>
+            <h3>Point at it</h3>
+            <p>Press <kbd>⌥⇧C</kbd> in your running app and click any element. Tweak captures its HTML, selector and a before picture.</p>
+          </div>
+          <div class="how">
+            <div class="how-top"><span class="num">2</span><span class="pin working"></span></div>
+            <h3>Ask, or assign a task</h3>
+            <p>Ask which component renders it and how it works, or tell the agent what to build. Batch a few, or send each right away.</p>
+          </div>
+          <div class="how">
+            <div class="how-top"><span class="num">3</span><span class="pin done"></span></div>
+            <h3>Keep building</h3>
+            <p>Claude Code works in the right repo and branch. Answers stay pinned to the page; changes reload and turn green.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="ask" class="wrap section">
+      <div class="heading">
+        <span class="kicker amber">ASK</span>
+        <h2>The questions you'd ask a teammate.</h2>
+        <p>New codebase, old codebase, someone else's codebase. Click the thing and ask. Answers point to files and lines, and stay pinned where you asked.</p>
+      </div>
+      <div class="grid2">
+        <div class="qa">
+          <div class="q"><span class="pin answered"></span>Which React component renders this?</div>
+          <p>&lt;ProductCard&gt;. &lt;ProductGrid&gt; maps products.json to it at line 14 and passes name, swatch and price, but price is never rendered.</p>
+          <div class="files"><span>ProductCard.tsx</span><span>ProductGrid.tsx:14</span></div>
+        </div>
+        <div class="qa">
+          <div class="q"><span class="pin answered"></span>How does the cart count update?</div>
+          <p>useCart() keeps the items in React context. &lt;CartIcon&gt; reads items.length, and the hero button calls addItem(), so the badge re-renders. Nothing is persisted: a reload empties the cart.</p>
+          <div class="files"><span>CartContext.tsx</span><span>CartIcon.tsx</span></div>
+        </div>
+        <div class="qa">
+          <div class="q"><span class="pin answered"></span>Why does this wrap on small screens?</div>
+          <p>The row is a flex container without flex-wrap, and the price has white-space: nowrap, so the title is squeezed below 380px.</p>
+          <div class="files"><span>OrderRow.module.css:8</span></div>
+        </div>
+        <div class="qa">
+          <div class="q"><span class="pin answered"></span>Where does this number come from?</div>
+          <p>GET /api/stats, fetched in useDashboardStats() with SWR and a 60-second refresh. The API caches the value for five minutes.</p>
+          <div class="files"><span>useDashboardStats.ts</span><span>api/stats.ts</span></div>
+        </div>
+      </div>
+      <p class="note">Example answers, written to show the kind of reply you get.</p>
+    </section>
+
+    <section id="features" class="wrap section">
+      <div class="heading">
+        <span class="kicker">FEATURES</span>
+        <h2>Built for the dev loop.</h2>
+      </div>
+      <div class="grid3">
+        <div class="feature"><div class="f-top"><span class="pin draft"></span><kbd>C</kbd></div><h3>Hand it tasks</h3><p>Wire a button, add a loading state, fix the layout bug. Edits land in the repo and branch serving the page, found from its localhost port.</p></div>
+        <div class="feature"><div class="f-top"><span class="pin answered"></span><kbd>Tab</kbd></div><h3>Ask about your code</h3><p>Which component, which file, where the data comes from, why it breaks. Answers cite files and stay on an amber pin for follow-ups.</p></div>
+        <div class="feature"><div class="f-top"><span class="pin accent"></span><kbd>↗</kbd></div><h3>Build it</h3><p>Like something on another site? Turn the answer into an Edit for your own app, with the reference attached.</p></div>
+        <div class="feature"><div class="f-top"><span class="pin retouch"></span><kbd>R</kbd></div><h3>Retouch</h3><p>Change this tab only, no code touched. Rewrite copy or data, then take the screenshot you need.</p></div>
+        <div class="feature"><div class="f-top"><span class="pin working"></span><kbd>B</kbd></div><h3>Before and after</h3><p>Every Edit keeps a picture of how it was. Hold B on the page to compare.</p></div>
+        <div class="feature"><div class="f-top"><span class="pin shot"></span><kbd>S</kbd></div><h3>Screenshots</h3><p>Area, element or whole page, optionally framed in a browser window, saved to your Desktop.</p></div>
+      </div>
+    </section>
+
+    <section id="local" class="dark-band">
+      <div class="wrap section local">
+        <div class="local-text">
+          <span class="kicker orange">RUNS ON YOUR MACHINE</span>
+          <h2>No cloud in the middle.</h2>
+          <p>Tweak talks to a small bridge on your computer, and the bridge drives the Claude Code you already use.</p>
+          <ul>
+            <li>The bridge listens on 127.0.0.1 and only accepts Chrome extensions.</li>
+            <li>It finds the repo and branch from the port your app is served on.</li>
+            <li>Each run gets only the tools its mode needs. Ask and Retouch never write code.</li>
+            <li>Questions about other sites run in an empty scratch folder.</li>
+          </ul>
+        </div>
+        <ol class="flow" aria-label="How a comment travels">
+          <li><span class="pin draft"></span><span><strong>Tweak in Chrome</strong><code>your comments + the element</code></span></li>
+          <li><span class="dot green"></span><span><strong>Bridge</strong><code>127.0.0.1:47321</code></span></li>
+          <li><span class="dot orange"></span><span><strong>Claude Code</strong><code>claude -p, in your worktree</code></span></li>
+          <li><span class="dot blue"></span><span><strong>Your repo</strong><code>the branch your app runs from</code></span></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="install" class="wrap section">
+      <div class="install">
+        <div class="heading">
+          <h2>Set up in a few minutes.</h2>
+          <p>You need Chrome, Node 20+ and Claude Code, signed in. Tweak isn't in the Chrome Web Store yet, so it installs from GitHub.</p>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <span class="step-label">1 · Get the code</span>
+            <div class="cmd"><code><span class="prompt">$ </span>git clone https://github.com/dobrinov/tweak</code></div>
+          </div>
+          <div class="step">
+            <span class="step-label">2 · Start the bridge</span>
+            <div class="cmd"><code><span class="prompt">$ </span>cd tweak &amp;&amp; npm install &amp;&amp; npm run bridge</code></div>
+          </div>
+          <div class="step">
+            <span class="step-label">3 · Load the extension</span>
+            <div class="box">In <code>chrome://extensions</code> turn on Developer mode, click <strong>Load unpacked</strong> and pick the <code>extension</code> folder. The welcome page takes it from there.</div>
+          </div>
+        </div>
+        <div><a class="btn accent" href="https://github.com/dobrinov/tweak">View on GitHub</a></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-row">
+      <span class="brand small"><span class="logo" aria-hidden="true"></span>Tweak</span>
+      <span>Works with Claude Code.</span>
+      <span class="flex"></span>
+      <a href="https://github.com/dobrinov/tweak">GitHub</a>
+      <a href="https://github.com/dobrinov/tweak#readme">Docs</a>
+    </div>
+  </footer>
+
+  <script src="site.js" type="module"></script>
+</body>
+</html>

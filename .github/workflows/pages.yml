@@ -1,0 +1,39 @@
+# Publishes the website (site/) to GitHub Pages, with the demo copied in from the extension
+# so there is only one copy of it.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "extension/demo.js", "extension/demo.css", "extension/icons/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble the site
+        run: |
+          mkdir _site
+          cp -R site/. _site/
+          cp extension/demo.js extension/demo.css _site/
+          cp extension/icons/32.png _site/icon.png
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
