@@ -28,7 +28,7 @@ Everything in the spec's build order is in: Edit and Ask comments, the popup wit
 
 4. Open the page and press **⌥⇧C** (or click the Tweak icon, then **Comment on this page**). The toolbar shows the branch it found.
 
-5. Press **C**, click an element, type what should change, press **↵** to add it as a draft. **Tab** switches between **Edit** (the agent changes your code) and **Ask** (the agent only answers). Add as many as you like, then click **Send** (or **⌘↵**). Prefer no batching? Turn on **Send right away** (in Settings, or at the bottom of the comments list) and each comment goes to the agent as soon as you press ↵.
+5. Press **C**, click an element, type what should change, press **↵** and it goes to the agent. **Tab** switches between **Edit** (the agent changes your code) and **Ask** (the agent only answers). Prefer to batch? Turn off **Send right away** (in Settings, or at the bottom of the comments list): ↵ then adds a draft, and **Send** (or **⌘↵**) sends them all as one run.
 
 Ask works on any site. Without a project, the agent runs in an empty scratch folder and can only fetch web pages. Edit needs a site served from your machine. Answers stay open on an amber pin; reply to ask a follow-up, or Resolve.
 

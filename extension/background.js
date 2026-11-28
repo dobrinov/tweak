@@ -220,7 +220,7 @@ async function rememberProject(project, url) {
   await chrome.storage.local.set({ projects });
 }
 
-const SETTINGS_DEFAULTS = { autoResolve: true, frame: true, saveTo: "Desktop", sendNow: false };
+const SETTINGS_DEFAULTS = { autoResolve: true, frame: true, saveTo: "Desktop", sendNow: true };
 async function getSettings() {
   return { ...SETTINGS_DEFAULTS, ...(await chrome.storage.local.get(Object.keys(SETTINGS_DEFAULTS))) };
 }

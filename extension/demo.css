@@ -75,7 +75,11 @@
 .d-pin.draft.ask { box-shadow: inset 0 0 0 2.5px #F59E0B, 0 0 0 3px #fff, 0 4px 10px rgba(23,24,26,.18); }
 .d-pin.working { background: #2563EB; animation: pinpulse 1.6s ease-in-out infinite; }
 .d-pin.done { background: #15803D; }
-.d-pin.answered { background: #F59E0B; }
+.d-pin.answered { background: #F59E0B; animation: answered-ring 1.8s ease-out infinite; }
+@keyframes answered-ring {
+  0% { box-shadow: 0 0 0 3px #fff, 0 4px 10px rgba(23,24,26,.18), 0 0 0 3px rgba(245,158,11,.6); }
+  100% { box-shadow: 0 0 0 3px #fff, 0 4px 10px rgba(23,24,26,.18), 0 0 0 17px rgba(245,158,11,0); }
+}
 @keyframes pinpulse { 50% { box-shadow: 0 0 0 3px #fff, 0 0 0 9px rgba(37,99,235,.18); } }
 
 .d-toast { position: absolute; left: 760px; top: 556px; width: 264px; height: 52px; z-index: 7; background: #fff; border-radius: 12px;
@@ -132,6 +136,6 @@
 .d-ch-label.on { color: #17181A; }
 
 @media (prefers-reduced-motion: reduce) {
-  .d-pin.working { animation: none; }
+  .d-pin.working, .d-pin.answered { animation: none; }
   .d-cursor { transition: none; }
 }

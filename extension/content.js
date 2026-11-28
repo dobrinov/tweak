@@ -22,7 +22,7 @@
     composer: null, // {el, selector, rect}
     shooting: null, // {kind: "element"|"area", frame, target, stack, drag}
     listOpen: false,
-    sendNow: false, // setting: send each comment as soon as it's added, instead of batching drafts // the list of this page's comments above the toolbar
+    sendNow: true, // setting: send each comment as soon as it's added (the default), instead of batching drafts
     retouchPick: false, // the next picked element gets a Retouch box instead of a comment box
     retouches: [], // {id, selector, instruction, summary, ops, undo: [fn], status, reason, count}
   };
@@ -141,7 +141,7 @@
     state.project = res.project;
     state.noProject = res.noProject;
     state.comments = new Map(res.comments.map((c) => [c.id, c]));
-    ({ sendNow: state.sendNow = false } = await chrome.storage.local.get("sendNow"));
+    ({ sendNow: state.sendNow = true } = await chrome.storage.local.get("sendNow"));
     render();
   }
 
@@ -154,7 +154,7 @@
   // Keep in step when the setting changes in the popup or another tab.
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && "sendNow" in changes) {
-      state.sendNow = Boolean(changes.sendNow.newValue);
+      state.sendNow = changes.sendNow.newValue ?? true;
       render();
     }
   });
@@ -1613,7 +1613,12 @@
   .pin.failed { background: #DC2626; }
   .pin.resolved, .pin.done { background: #15803D; }
   .pin.draft.ask { border-color: #F59E0B; color: #B45309; }
-  .pin.answered { background: #F59E0B; }
+  /* An answer is waiting: an amber ring keeps growing out of the pin and fading. */
+  .pin.answered { background: #F59E0B; animation: answered-ring 1.8s ease-out infinite; }
+  @keyframes answered-ring {
+    0% { box-shadow: 0 2px 6px rgba(23,24,26,.25), 0 0 0 0 rgba(245,158,11,.6); }
+    100% { box-shadow: 0 2px 6px rgba(23,24,26,.25), 0 0 0 14px rgba(245,158,11,0); }
+  }
   .outline.ask { border-color: #F59E0B; }
   .segs { position: relative; display: flex; background: #F3F3F1; border-radius: 8px; padding: 2px; }
   .seg { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 12px; font-weight: 500; color: #5C5F66; display: flex; align-items: center; gap: 4px; }
@@ -1632,7 +1637,7 @@
   .k-reply { flex: 1; height: 32px; border: 0; outline: none; padding: 0 8px; font: 400 13px Inter, system-ui, sans-serif; color: #17181A; }
   .pin.orphan { opacity: .6; }
   @keyframes pulse { 50% { box-shadow: 0 0 0 7px rgba(37,99,235,.08); } }
-  @media (prefers-reduced-motion: reduce) { .pin.working { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .pin.working, .pin.answered { animation: none; } }
   .card { position: fixed; width: 320px; background: #fff; color: #17181A; border-radius: 14px 14px 14px 4px; pointer-events: auto;
     box-shadow: 0 12px 40px rgba(23,24,26,.18), 0 0 0 1px rgba(23,24,26,.06); font-size: 14px; line-height: 1.45; overflow: hidden; }
   .composer { width: 340px; overflow: visible; }

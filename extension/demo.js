@@ -18,8 +18,8 @@ const FRAMES = [
   { d: 900, c: [470, 470], hov: "cards" },
   { d: 2400, c: [470, 470], hov: "cards", type: "cards", txt: "Show each notebook’s price from products.json" },
   { d: 500, c: [470, 470] },
-  { d: 900, c: [0, 0], sendHov: true },
-  { d: 1300, c: [0, 0], toast: "Editing CartContext.js" },
+  { d: 900, c: [470, 470], toast: "Finding the code that renders it" },
+  { d: 1300, c: [800, 470], toast: "Editing CartContext.js" },
   { d: 1300, c: [800, 470], toast: "Editing Nav.js" },
   { d: 1300, c: [800, 470], toast: "Editing ProductCard.js" },
   { d: 800, c: [800, 470], toast: "Waiting for the page to reload" },
@@ -438,7 +438,7 @@ export function mountDemo(container, { autoplay = true } = {}) {
       model.nav.count = 1;
       model.btn.added = true;
     }
-    const edit = i < 13 ? "draft" : i < 17 ? "working" : "done";
+    const edit = i < 17 ? "working" : "done"; // each task goes out on ↵ (Send right away)
     const pins = [];
     if (i >= 4) {
       const [result, files] = answerFor("cards", FRAMES[3].txt, base());
@@ -460,7 +460,7 @@ export function mountDemo(container, { autoplay = true } = {}) {
       selected: i === 5 ? "a" : i === 22 ? "d" : null,
       cursor: f.c,
       toolbarOn: i >= 1,
-      drafts: i >= 8 && i <= 12 ? (i >= 11 ? 2 : 1) : 0,
+      drafts: 0,
       sendHov: !!f.sendHov,
       frame: i,
     };
@@ -534,13 +534,12 @@ export function mountDemo(container, { autoplay = true } = {}) {
     tbDrafts.textContent = `${v.drafts} draft${v.drafts > 1 ? "s" : ""} ▴`;
     tbSend.hidden = !v.drafts;
     tbSend.classList.toggle("hot", v.sendHov);
-    tbNow.hidden = auto;
+    tbNow.hidden = false;
     if (auto && v.sendHov) {
       // Point the cursor at the real Send button, wherever the toolbar lays it out.
       const tb = toolbar.offsetLeft - toolbar.offsetWidth / 2;
       v.cursor = [tb + tbSend.offsetLeft + tbSend.offsetWidth / 2, toolbar.offsetTop + tbSend.offsetTop + tbSend.offsetHeight / 2];
     }
-    if (auto && v.frame === 13) v.cursor = [cursor._x || 700, cursor._y || 580]; // stay on Send while it goes out
 
     // pins
     const pinPos = {};
