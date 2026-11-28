@@ -48,6 +48,15 @@ export function buildPrompt(comments, { hasCode = true } = {}) {
       `Selector: ${c.selector}`,
       `Element HTML:\n${html}${(c.html || "").length > MAX_HTML ? "\n…(trimmed)" : ""}`,
     );
+    if (c.reference) {
+      const ref = c.reference;
+      parts.push(
+        `Build this the way another site does it. Reference page: ${ref.url}`,
+        `Reference element (${ref.selector}):\n${(ref.html || "").slice(0, MAX_HTML)}`,
+        ref.question ? `The user asked about it: ${ref.question}` : "",
+        ref.answer ? `What you found then:\n${ref.answer}` : "",
+      );
+    }
     for (const turn of c.thread || []) parts.push(`${turn.role === "agent" ? "Your earlier answer" : "User"}: ${turn.text}`);
     parts.push(`${c.thread?.length ? "Follow-up" : "Comment"}: ${c.text}`, "</comment>", "");
   }

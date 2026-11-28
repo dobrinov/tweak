@@ -192,3 +192,15 @@ async function runRetouchFake(opts) {
   const { runRetouch } = await import("./agent.js");
   return runRetouch({ ...opts, claudeBin: fake });
 }
+
+test("buildPrompt includes a Build it reference", () => {
+  const prompt = buildPrompt([
+    {
+      id: "b", mode: "edit", text: "Make our billing toggle slide like this one", selector: "body", html: "", url: "http://localhost:3000/",
+      reference: { url: "https://northwind.example/pricing", selector: ".toggle", html: "<div class=\"toggle\"></div>", question: "How is this toggle done?", answer: "A sliding thumb with transform." },
+    },
+  ]);
+  assert.match(prompt, /Reference page: https:\/\/northwind\.example\/pricing/);
+  assert.match(prompt, /The user asked about it: How is this toggle done\?/);
+  assert.match(prompt, /What you found then:\nA sliding thumb/);
+});

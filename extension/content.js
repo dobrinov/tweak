@@ -337,6 +337,14 @@
     if (state.composer) return;
     cardFor = c.id;
     const body = [];
+    if (c.reference) {
+      let where = c.reference.url;
+      try {
+        const u = new URL(where);
+        where = u.host + u.pathname;
+      } catch {}
+      body.push(h("div", { class: "k-ref" }, h("span", { class: "ref-thumb", "aria-hidden": "true" }), `Reference: ${where}`));
+    }
     for (const turn of c.thread || []) body.push(turn.role === "agent" ? h("div", { class: "k-answer md" }, markdown(turn.text)) : h("div", { class: "k-text" }, turn.text));
     body.push(h("div", { class: "k-text" }, c.text));
     const actions = [];
@@ -359,7 +367,11 @@
         e.stopPropagation();
         if (e.key === "Enter" && input.value.trim()) send({ type: "reply", id: c.id, text: input.value.trim() }).then(refresh);
       });
-      actions.push(input, h("button", { class: "k-btn strong", "aria-label": "Resolve", onclick: () => act("resolve", c.id) }, "Resolve"));
+      actions.push(
+        input,
+        h("button", { class: "k-btn", title: "Build this in one of your projects", onclick: () => openBuildIt(c, pin) }, "Build it"),
+        h("button", { class: "k-btn strong", "aria-label": "Resolve", onclick: () => act("resolve", c.id) }, "Resolve"),
+      );
     } else if (c.status === "draft") {
       actions.push(h("button", { class: "k-btn", onclick: () => act("removeComment", c.id) }, "Remove"));
     } else if (c.status === "queued") {
@@ -414,6 +426,61 @@
       }
     });
     return out;
+  }
+
+  // ---- Build it -------------------------------------------------------------
+  // Turns an Ask answer about any site into an Edit draft in one of your projects.
+
+  async function openBuildIt(c, pin) {
+    const projects = (await send({ type: "listProjects" })) || [];
+    if (!projects.length) return toast("Open your app on localhost with Tweak once, so it shows up here.");
+    const site = location.host;
+    const select = h(
+      "select",
+      { class: "b-project", "aria-label": "Project" },
+      projects.map((p) => h("option", { value: p.folder }, p.branch ? `${p.name} · ${p.branch}` : p.name)),
+    );
+    const text = h("textarea", { class: "c-text", "aria-label": "Instruction", rows: 3 });
+    text.value = `Build this the way ${site} does it: ${c.thread?.[0]?.text || c.text}`;
+    const add = h("button", { class: "c-add accent", onclick: () => go() }, "Add as Edit draft");
+    const card = h(
+      "div",
+      { class: "card build" },
+      h("div", { class: "b-label" }, "Build it in"),
+      h("div", { class: "b-pick" }, select),
+      text,
+      h("div", { class: "k-ref" }, h("span", { class: "ref-thumb", "aria-hidden": "true" }), `${location.host}${location.pathname} · element + answer`),
+      h("div", { class: "c-foot" }, h("span", { class: "ba-note" }, "Opens your app with the draft"), add),
+    );
+    text.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") ui.layer.replaceChildren();
+    });
+    const r = pin.getBoundingClientRect();
+    const left = r.right + 8 + 380 > window.innerWidth - 8 ? r.left - 388 : r.right + 8;
+    Object.assign(card.style, { left: `${Math.max(8, left)}px`, top: `${Math.max(8, Math.min(r.top, window.innerHeight - 300))}px` });
+    ui.layer.replaceChildren(card);
+    cardFor = null;
+    text.focus();
+
+    async function go() {
+      const instruction = text.value.trim();
+      if (!instruction) return text.focus();
+      const res = await send({
+        type: "buildIt",
+        folder: select.value,
+        text: instruction,
+        reference: {
+          url: c.pageUrl,
+          selector: c.selector,
+          html: c.html,
+          question: c.thread?.[0]?.text || c.text,
+          answer: [...(c.thread || []).filter((t) => t.role === "agent").map((t) => t.text), c.answer].filter(Boolean).join("\n\n"),
+        },
+      });
+      ui.layer.replaceChildren();
+      if (!res?.ok) toast(res?.error || "Couldn't create the draft.");
+    }
   }
 
   function toast(message, action) {
@@ -1407,6 +1474,13 @@
   .retouch-btn:hover { background: #2A2C31; }
   .wand { width: 14px; height: 3px; background: #5EEAD4; border-radius: 2px; transform: rotate(-45deg); position: relative; }
   .wand::after { content: "✦"; position: absolute; right: -7px; top: -9px; font-size: 9px; color: #5EEAD4; transform: rotate(45deg); }
+  .k-ref { display: flex; align-items: center; gap: 8px; margin: 0 16px 12px; padding: 6px 8px; border-radius: 8px; background: #F6F6F4; font-size: 12px; color: #5C5F66; }
+  .ref-thumb { width: 28px; height: 18px; flex: none; border-radius: 4px; background: linear-gradient(135deg, #1D1B2C, #3A2E7A); }
+  .build { width: 380px; }
+  .b-label { padding: 14px 16px 0; font-size: 12px; font-weight: 600; color: #8A8D93; }
+  .b-pick { padding: 6px 8px 0; }
+  .b-project { width: 100%; height: 36px; border: 0; border-radius: 8px; background: #F6F6F4; padding: 0 8px; font: 600 14px Inter, system-ui, sans-serif; color: #17181A; }
+  .c-add.accent { background: #C2410C; color: #fff; }
   .toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); max-width: 420px; background: #17181A; color: #fff;
     padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.4; pointer-events: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
   `;

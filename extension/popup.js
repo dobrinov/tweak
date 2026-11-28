@@ -4,7 +4,9 @@ const STATE_TEXT = { draft: "Draft", queued: "Queued", working: "Working", faile
 
 let tab = null;
 let data = null;
-let view = "main"; // main | shortcuts
+let view = "main"; // main | settings | shortcuts
+let query = "";
+let settings = null;
 let listTab = "open";
 let menuOpen = false;
 let poll = 0;
@@ -22,6 +24,14 @@ const h = (tag, attrs = {}, ...children) => {
 
 const send = (msg) => chrome.runtime.sendMessage(msg);
 const toTab = (msg) => chrome.tabs.sendMessage(tab.id, msg).then(() => true, () => false);
+
+const gearIcon = () => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({ width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "#8A8D93", "stroke-width": 2, "stroke-linecap": "round", "aria-hidden": "true" }))
+    svg.setAttribute(k, v);
+  svg.innerHTML = '<circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path>';
+  return svg;
+};
 
 const keyboardIcon = () => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -47,7 +57,7 @@ function header() {
     "div",
     { class: "head" },
     h("div", { class: "brand" }, h("span", { class: "logo", "aria-hidden": "true" }), "Tweak", dot),
-    h("button", { class: "icon", "aria-label": "Keyboard shortcuts", onclick: () => go("shortcuts") }, keyboardIcon()),
+    h("button", { class: "icon", "aria-label": "Settings", onclick: () => go("settings") }, gearIcon()),
   );
 }
 
@@ -123,16 +133,40 @@ function list() {
     return data.open.map(commentRow);
   }
   if (!data.resolved.length) return h("div", { class: "empty" }, "Resolved comments from every page show up here.");
+  const search = h("input", { class: "search", type: "search", placeholder: "Search all pages", "aria-label": "Search resolved comments", value: query });
+  search.addEventListener("input", () => {
+    query = search.value;
+    const list = document.querySelector(".history");
+    list.replaceChildren(...historyRows());
+  });
+  queueMicrotask(() => search.focus());
+  return [search, h("div", { class: "history" }, historyRows())];
+}
+
+function dayLabel(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 864e5);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function historyRows() {
+  const q = query.trim().toLowerCase();
+  const hits = data.resolved.filter((c) => !q || [c.text, c.summary, c.answer, c.page].some((v) => v && v.toLowerCase().includes(q)));
+  if (!hits.length) return [h("div", { class: "empty" }, "Nothing matches.")];
   const out = [];
-  let lastPage = null;
-  for (const c of data.resolved.slice(0, 100)) {
-    if (c.page !== lastPage) {
-      lastPage = c.page;
-      let label = c.page;
-      try {
-        const u = new URL(c.page);
-        label = u.host + u.pathname;
-      } catch {}
+  let last = null;
+  for (const c of hits.slice(0, 200)) {
+    let where = c.page;
+    try {
+      const u = new URL(c.page);
+      where = u.host === new URL(tab.url).host ? u.pathname : u.host + u.pathname;
+    } catch {}
+    const label = `${dayLabel(c.resolvedAt || c.createdAt)} · ${where}`;
+    if (label !== last) {
+      last = label;
       out.push(h("div", { class: "group" }, label));
     }
     out.push(commentRow(c));
@@ -189,6 +223,48 @@ function connectView() {
   ];
 }
 
+function settingsView() {
+  const row = (label, sub, control) =>
+    h("div", { class: "setting" }, h("div", { class: "setting-text" }, h("span", {}, label), sub ? h("span", { class: "sub" }, sub) : null), control);
+  const toggle = (key) =>
+    h("button", {
+      class: "toggle",
+      role: "switch",
+      "aria-checked": String(Boolean(settings[key])),
+      "aria-label": key,
+      onclick: async () => {
+        settings[key] = !settings[key];
+        await send({ type: "setSetting", key, value: settings[key] });
+        render();
+      },
+    });
+  const saveTo = h(
+    "select",
+    { class: "select", "aria-label": "Save screenshots to" },
+    ["Desktop", "Downloads"].map((v) => h("option", { value: v, selected: settings.saveTo === v }, v)),
+  );
+  saveTo.addEventListener("change", () => send({ type: "setSetting", key: "saveTo", value: saveTo.value }).then(() => (settings.saveTo = saveTo.value)));
+  const agent = settings.bridge ? `Connected · bridge ${settings.bridge.version}` : "Not connected";
+  return [
+    h(
+      "div",
+      { class: "head back" },
+      h("button", { class: "icon", "aria-label": "Back", onclick: () => go("main") }, "‹"),
+      h("div", { class: "brand" }, "Settings"),
+    ),
+    h(
+      "div",
+      { class: "settings" },
+      row("Agent", agent, h("span", { class: "value" }, settings.bridge?.agent || "Claude Code")),
+      row("Save screenshots to", settings.saveTo === "Desktop" ? "Needs the bridge; otherwise Downloads" : null, saveTo),
+      row("Browser frame", "On by default", toggle("frame")),
+      row("Resolve automatically", "When the agent says it's done", toggle("autoResolve")),
+      h("div", { class: "divider" }),
+      h("button", { class: "setting link", onclick: () => go("shortcuts") }, h("span", {}, "Keyboard shortcuts"), h("kbd", {}, "⌥⇧C ›")),
+    ),
+  ];
+}
+
 function shortcutsView() {
   const keys = [
     ["Comment", "C"],
@@ -205,7 +281,7 @@ function shortcutsView() {
     h(
       "div",
       { class: "head back" },
-      h("button", { class: "icon", "aria-label": "Back", onclick: () => go("main") }, "‹"),
+      h("button", { class: "icon", "aria-label": "Back", onclick: () => go("settings") }, "‹"),
       h("div", { class: "brand" }, "Shortcuts"),
     ),
     h(
@@ -227,21 +303,24 @@ function showUnavailable() {
   );
 }
 
-function go(v) {
+async function go(v) {
+  if (v === "settings") settings = await send({ type: "getSettings" });
   view = v;
   render();
 }
 
 function render() {
   if (!data) return;
-  const nodes = view === "shortcuts" ? shortcutsView() : data.connected ? mainView() : connectView();
+  // Don't redraw under the user's typing or an open settings page on the timed refresh.
+  const nodes = view === "shortcuts" ? shortcutsView() : view === "settings" ? settingsView() : data.connected ? mainView() : connectView();
   app.replaceChildren(...nodes.flat());
 }
 
 async function load() {
   const state = await send({ type: "getPopupState", url: tab.url });
+  const changed = JSON.stringify(state) !== JSON.stringify(data);
   data = state;
-  render();
+  if (changed && view === "main" && !(listTab === "resolved" && query)) render();
   clearTimeout(poll);
   poll = setTimeout(load, data.connected ? 3000 : 1500);
 }

@@ -9,7 +9,7 @@ import { runBatch, runRetouch } from "./agent.js";
 import { saveScreenshot, reveal } from "./files.js";
 
 export const DEFAULT_PORT = 47321;
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 // Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
 const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 

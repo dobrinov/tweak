@@ -4,6 +4,7 @@ const BRIDGE_URL = "ws://127.0.0.1:47321";
 
 let ws = null;
 let connected = false;
+let bridgeInfo = null; // {agent, version} from the bridge's hello
 let retryMs = 1000;
 let nextId = 1;
 const pending = new Map(); // request id -> {resolve, timer}
@@ -139,6 +140,7 @@ async function onBridgeMessage(msg) {
   switch (msg.type) {
     case "hello":
       connected = true;
+      bridgeInfo = { agent: msg.agent, version: msg.version };
       notifyTabs({ type: "bridge", connected: true });
       sendQueued();
       break;
@@ -192,9 +194,31 @@ async function noProjectFor(url) {
   }
 }
 
+async function detectProject(url) {
+  if (!connected) return null;
+  const project = (await request({ type: "resolveProject", url })).project || null;
+  if (project) await rememberProject(project, url);
+  return project;
+}
+
 async function projectFor(url) {
-  if (!connected || (await noProjectFor(url))) return null;
-  return (await request({ type: "resolveProject", url })).project || null;
+  if (await noProjectFor(url)) return null;
+  return detectProject(url);
+}
+
+// Every project Tweak has seen, so Build it can offer them later.
+async function rememberProject(project, url) {
+  const { projects = {} } = await chrome.storage.local.get("projects");
+  const prev = projects[project.folder];
+  const appUrl = new URL(url).origin + "/";
+  if (prev && prev.url === appUrl && prev.branch === project.branch && Date.now() - prev.seenAt < 60000) return;
+  projects[project.folder] = { name: project.name, branch: project.branch, folder: project.folder, url: appUrl, seenAt: Date.now() };
+  await chrome.storage.local.set({ projects });
+}
+
+const SETTINGS_DEFAULTS = { autoResolve: true, frame: true, saveTo: "Desktop" };
+async function getSettings() {
+  return { ...SETTINGS_DEFAULTS, ...(await chrome.storage.local.get(Object.keys(SETTINGS_DEFAULTS))) };
 }
 
 async function sendBatch(url, list) {
@@ -208,7 +232,16 @@ async function sendBatch(url, list) {
     type: "sendBatch",
     url,
     noProject: await noProjectFor(url),
-    comments: list.map(({ id, text, mode, selector, html, pageUrl, thread }) => ({ id, text, mode, selector, html, url: pageUrl, thread: thread || [] })),
+    comments: list.map(({ id, text, mode, selector, html, pageUrl, thread, reference }) => ({
+      id,
+      text,
+      mode,
+      selector,
+      html,
+      url: pageUrl,
+      thread: thread || [],
+      reference: reference || null,
+    })),
   });
   if (res.type === "error") {
     for (const c of list) await updateComment(c.id, { status: "failed", reason: res.message });
@@ -236,7 +269,7 @@ async function handle(msg, sender) {
       const all = Object.values(await loadComments());
       const open = all.filter((c) => c.page === key && c.status !== "resolved").sort((a, b) => a.createdAt - b.createdAt);
       const resolved = all.filter((c) => c.status === "resolved").sort((a, b) => (b.resolvedAt || 0) - (a.resolvedAt || 0));
-      const detected = connected ? (await request({ type: "resolveProject", url: msg.url })).project || null : null;
+      const detected = await detectProject(msg.url);
       const noProject = await noProjectFor(msg.url);
       return { connected, detected, project: noProject ? null : detected, noProject, open, resolved };
     }
@@ -291,6 +324,40 @@ async function handle(msg, sender) {
       await updateComment(msg.id, msg.which === "before" ? { hasBefore: true, beforeRect: msg.rect } : { hasAfter: true, afterRect: msg.rect });
       return { ok: true };
     }
+    case "getSettings":
+      return { ...(await getSettings()), bridge: connected ? bridgeInfo : null };
+    case "setSetting": {
+      if (!(msg.key in SETTINGS_DEFAULTS)) return { ok: false };
+      await chrome.storage.local.set({ [msg.key]: msg.value });
+      return { ok: true };
+    }
+    case "listProjects": {
+      const { projects = {} } = await chrome.storage.local.get("projects");
+      return Object.values(projects).sort((a, b) => b.seenAt - a.seenAt);
+    }
+    case "buildIt": {
+      // An Ask answer from any site becomes an Edit draft in one of your projects, with the reference attached.
+      const { projects = {} } = await chrome.storage.local.get("projects");
+      const project = projects[msg.folder];
+      if (!project) return { ok: false, error: "That project isn't known yet. Open its app once with Tweak." };
+      const comments = await loadComments();
+      const c = {
+        id: `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        text: msg.text,
+        mode: "edit",
+        selector: "body",
+        html: "",
+        pageUrl: project.url,
+        page: pageKey(project.url),
+        status: "draft",
+        createdAt: Date.now(),
+        reference: msg.reference,
+      };
+      comments[c.id] = c;
+      await saveComments(comments);
+      await chrome.tabs.create({ url: project.url });
+      return { ok: true, id: c.id };
+    }
     case "retouch": {
       if (!connected) return { ok: false, error: "Retouch needs your agent. Start the bridge with npm run bridge." };
       const res = await request({ type: "retouch", url: msg.url, html: msg.html, instruction: msg.instruction }, 180000);
@@ -305,7 +372,8 @@ async function handle(msg, sender) {
       }
     }
     case "saveShot": {
-      if (connected) {
+      const { saveTo } = await getSettings();
+      if (connected && saveTo !== "Downloads") {
         const res = await request({ type: "saveScreenshot", name: msg.name, data: msg.data }, 30000);
         if (res.type === "saved") return { ok: true, path: res.path, folder: res.folder, name: res.path.split(/[\\/]/).pop() };
       }
