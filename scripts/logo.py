@@ -1,13 +1,13 @@
 """Renders the Tweak logo (site/favicon.svg) to PNGs, with no dependencies.
 
-The logo on a 64x64 grid: a dark rounded tile with two overlapping comment pins,
-blue and green, their overlap teal (the palette of the author's other tools).
+The logo on a 64x64 grid: one blue comment pin on the dark rounded tile
+the author's other tools use.
 Run from the repo root: python3 scripts/logo.py
 """
 import struct
 import zlib
 
-TILE, BLUE, GREEN, TEAL = (0x10, 0x14, 0x1D), (0x4F, 0x6B, 0xED), (0x3F, 0xB9, 0x50), (0x2A, 0x8F, 0x9C)
+TILE, BLUE = (0x10, 0x14, 0x1D), (0x4F, 0x6B, 0xED)
 
 
 def in_rrect(x, y, x0, y0, w, h, r):
@@ -18,32 +18,23 @@ def in_rrect(x, y, x0, y0, w, h, r):
     return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
 
 
-def in_pin(x, y, x0, y0):
-    """A 38x38 pin: round on three sides, a 5-unit corner bottom left."""
-    if not (x0 <= x <= x0 + 38 and y0 <= y <= y0 + 38):
+def in_pin(x, y, x0, y0, size, corner):
+    """A comment pin: round on three sides, a small rounded corner bottom left."""
+    if not (x0 <= x <= x0 + size and y0 <= y <= y0 + size):
         return False
-    lx, ly = x - x0, y - y0
-    if lx <= 19 and ly >= 19:  # the squared-off quarter
-        if lx < 5 and ly > 33:
-            return (lx - 5) ** 2 + (ly - 33) ** 2 <= 25
+    lx, ly, r = x - x0, y - y0, size / 2
+    if lx <= r and ly >= r:  # the squared-off quarter
+        if lx < corner and ly > size - corner:
+            return (lx - corner) ** 2 + (ly - size + corner) ** 2 <= corner * corner
         return True
-    return (lx - 19) ** 2 + (ly - 19) ** 2 <= 361
+    return (lx - r) ** 2 + (ly - r) ** 2 <= r * r
 
 
 def color_at(x, y):
     """Colour at a point of the 64-grid, or None outside the tile."""
     if not in_rrect(x, y, 0, 0, 64, 64, 14):
         return None
-    # The pins are drawn at 66% around the centre.
-    px, py = (x - 32) / 0.66 + 32, (y - 32) / 0.66 + 32
-    a, b = in_pin(px, py, 4, 4), in_pin(px, py, 22, 22)
-    if a and b:
-        return TEAL
-    if b:
-        return GREEN
-    if a:
-        return BLUE
-    return TILE
+    return BLUE if in_pin(x, y, 15, 15, 34, 4.5) else TILE
 
 
 def render(size, path, logo=None, background=None, ss=4):
