@@ -13,8 +13,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .nav-row { display: flex; align-items: center; gap: 24px; padding-top: 14px; padding-bottom: 14px; flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; text-decoration: none; }
 .brand.small { font-size: 14px; gap: 8px; color: #17181A; }
-.logo { width: 22px; height: 22px; border-radius: 11px 11px 11px 3px; background: #C2410C; display: block; }
-.brand.small .logo { width: 16px; height: 16px; }
+.logo { width: 24px; height: 24px; background: url("favicon.svg") center / contain no-repeat; display: block; flex: none; }
+.brand.small .logo { width: 18px; height: 18px; }
 .links { display: flex; gap: 22px; font-size: 14px; font-weight: 500; flex-wrap: wrap; }
 .links a, .foot a { color: #5C5F66; text-decoration: none; }
 .links a:hover, .foot a:hover { color: #17181A; }
