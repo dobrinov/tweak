@@ -78,15 +78,15 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .local h2 { color: #fff; }
 .local-text > p { margin: 0; color: #B4B6BB; font-size: 18px; }
 .local ul { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 14px; color: #E4E4E2; }
-.local li { position: relative; padding-left: 30px; }
-.local li::before { content: ""; position: absolute; left: 2px; top: 6px; width: 12px; height: 6px; border-left: 2.5px solid #4ADE80; border-bottom: 2.5px solid #4ADE80; transform: rotate(-45deg); }
+.local ul li { position: relative; padding-left: 30px; }
+.local ul li::before { content: ""; position: absolute; left: 2px; top: 6px; width: 12px; height: 6px; border-left: 2.5px solid #4ADE80; border-bottom: 2.5px solid #4ADE80; transform: rotate(-45deg); }
 .flow { flex: 1 1 420px; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 28px; }
 .flow li { position: relative; border-radius: 14px; background: #232428; box-shadow: inset 0 0 0 1px #34363B; padding: 16px 18px; display: flex; align-items: center; gap: 14px; }
 .flow li + li::before { content: ""; position: absolute; left: 30px; top: -24px; width: 2px; height: 20px; background: #4A4C52; }
 .flow strong { display: block; color: #fff; }
 .flow code { font-size: 12px; color: #A9ABB0; }
 .flow .pin.draft { box-shadow: inset 0 0 0 2.5px #FB923C; background: transparent; }
-.dot { width: 12px; height: 12px; flex: none; border-radius: 3px; display: block; }
+.dot { width: 12px; height: 12px; flex: none; border-radius: 3px; display: block; margin: 0 5px; } /* 22px wide, like the pin above */
 .dot.green { background: #4ADE80; border-radius: 6px; }
 .dot.orange { background: #FB923C; }
 .dot.blue { background: #60A5FA; }
