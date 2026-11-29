@@ -1,13 +1,13 @@
 """Renders the Tweak logo (site/favicon.svg) to PNGs, with no dependencies.
 
-The logo on a 64x64 grid: one blue comment pin on the dark rounded tile
+The logo on a 64x64 grid: one green comment pin on the dark rounded tile
 the author's other tools use.
 Run from the repo root: python3 scripts/logo.py
 """
 import struct
 import zlib
 
-TILE, BLUE = (0x10, 0x14, 0x1D), (0x4F, 0x6B, 0xED)
+TILE, GREEN = (0x10, 0x14, 0x1D), (0x3F, 0xB9, 0x50)
 
 
 def in_rrect(x, y, x0, y0, w, h, r):
@@ -34,7 +34,7 @@ def color_at(x, y):
     """Colour at a point of the 64-grid, or None outside the tile."""
     if not in_rrect(x, y, 0, 0, 64, 64, 14):
         return None
-    return BLUE if in_pin(x, y, 15, 15, 34, 4.5) else TILE
+    return GREEN if in_pin(x, y, 15, 15, 34, 4.5) else TILE
 
 
 def render(size, path, logo=None, background=None, ss=4):
