@@ -43,8 +43,13 @@ export function buildPrompt(comments, { hasCode = true } = {}) {
   ];
   for (const c of comments) {
     const html = (c.html || "").slice(0, MAX_HTML);
-    parts.push(`<comment id="${c.id}" mode="${c.mode === "ask" ? "Ask" : "Edit"}">`, `Page: ${c.url}`);
-    if (c.area) parts.push(...describeArea(c));
+    parts.push(`<comment id="${c.id}" mode="${c.mode === "ask" ? "Ask" : "Edit"}">`);
+    if (c.source === "mac") parts.push(...describeMac(c));
+    else parts.push(`Page: ${c.url}`);
+    if (c.screenshot) parts.push(`Screenshot of what the user pointed at (read it to see): ${c.screenshot}`);
+    if (c.source === "mac") {
+      // described above
+    } else if (c.area) parts.push(...describeArea(c));
     else parts.push(`Selector: ${c.selector}`, `Element HTML:\n${html}${(c.html || "").length > MAX_HTML ? "\n…(trimmed)" : ""}`);
     if (c.reference) {
       const ref = c.reference;
@@ -59,6 +64,18 @@ export function buildPrompt(comments, { hasCode = true } = {}) {
     parts.push(`${c.thread?.length ? "Follow-up" : "Comment"}: ${c.text}`, "</comment>", "");
   }
   return parts.join("\n");
+}
+
+// A comment from the Tweak Mac app: what macOS accessibility reports instead of HTML.
+export function describeMac(c) {
+  const lines = [`Made with the Tweak Mac app in ${c.app || "an app"}${c.window ? `, window "${c.window}"` : ""}.`];
+  if (c.url) lines.push(`Page: ${c.url}`);
+  lines.push(
+    c.area ? "The user drew a box on the screen. What macOS accessibility reports inside it:" : "The element, as macOS accessibility reports it (role, label, value, DOM id and classes when it's a web page; not HTML):",
+    (c.html || "").slice(0, MAX_HTML * 2),
+  );
+  if (c.selector) lines.push(`Selector guess: ${c.selector}`);
+  return lines;
 }
 
 // An area comment: a box the user drew, described by what they could see inside it.
@@ -116,8 +133,8 @@ function parseResult(event) {
   }
 }
 
-export function toolsFor({ hasCode, editsAllowed }) {
-  if (!hasCode) return "WebFetch"; // no project: may read the web page, never the disk
+export function toolsFor({ hasCode, editsAllowed, images = false }) {
+  if (!hasCode) return images ? "WebFetch,Read" : "WebFetch"; // no project: the web page (and the screenshots), never the code
   if (!editsAllowed) return "Read,Glob,Grep"; // Ask on your own app: read the code only
   return "Read,Edit,Write,Glob,Grep";
 }
@@ -130,7 +147,8 @@ export function runBatch({ folder, comments, onEvent, hasCode = true, claudeBin 
   const ids = comments.map((c) => c.id);
   const editsAllowed = hasCode && comments.some((c) => c.mode !== "ask");
   // --tools limits which tools exist at all; --allowedTools only skips the permission prompt for them.
-  const tools = toolsFor({ hasCode, editsAllowed });
+  const shotDirs = [...new Set(comments.filter((c) => c.screenshot).map((c) => path.dirname(c.screenshot)))];
+  const tools = toolsFor({ hasCode, editsAllowed, images: shotDirs.length > 0 });
   const args = [
     "-p",
     buildPrompt(comments, { hasCode }),
@@ -146,6 +164,7 @@ export function runBatch({ folder, comments, onEvent, hasCode = true, claudeBin 
     "--strict-mcp-config",
     "--json-schema",
     JSON.stringify(RESULT_SCHEMA),
+    ...shotDirs.flatMap((d) => ["--add-dir", d]),
   ];
 
   const started = Date.now();

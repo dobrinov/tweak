@@ -290,3 +290,12 @@ test("the bridge serves the playground and treats it as a project", async () => 
   ws.close();
   wss.close();
 });
+
+test("Mac app comments: accessibility info, screenshot and --add-dir", async () => {
+  const { buildPrompt, toolsFor } = await import("./agent.js");
+  const prompt = buildPrompt([{ id: "m1", mode: "ask", source: "mac", app: "Simulator", window: "iPhone 16", html: "AXButton “Pay”", text: "what is this?", screenshot: "/tmp/shots/m1.png" }]);
+  assert.match(prompt, /Tweak Mac app in Simulator, window "iPhone 16"/);
+  assert.match(prompt, /AXButton “Pay”/);
+  assert.match(prompt, /read it to see\): \/tmp\/shots\/m1.png/);
+  assert.equal(toolsFor({ hasCode: false, editsAllowed: false, images: true }), "WebFetch,Read");
+});

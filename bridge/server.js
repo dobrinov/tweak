@@ -5,14 +5,14 @@ import http from "node:http";
 import { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveProject, localPort } from "./project.js";
+import { resolveProject, localPort, projectForFolder } from "./project.js";
 import { PLAYGROUND_DIR, ensurePlayground, resetPlayground, servePlayground } from "./playground.js";
 import { runBatch, runRetouch } from "./agent.js";
 import { saveScreenshot, reveal } from "./files.js";
 import { watchFolder } from "./watch.js";
 
 export const DEFAULT_PORT = 47321;
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 // Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
 const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 
@@ -55,11 +55,12 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
       try {
         switch (msg.type) {
           case "resolveProject": {
-            reply({ type: "project", project: await projectFor(msg.url) });
+            reply({ type: "project", project: msg.folder ? await projectForFolder(msg.folder) : await projectFor(msg.url) });
             break;
           }
           case "sendBatch": {
-            const project = msg.noProject ? null : await projectFor(msg.url);
+            // The Mac app may name the folder itself (a project picked for a native app).
+            const project = msg.noProject ? null : msg.folder ? await projectForFolder(msg.folder) : await projectFor(msg.url);
             let comments = msg.comments;
             if (!project) {
               const edits = comments.filter((c) => c.mode !== "ask");

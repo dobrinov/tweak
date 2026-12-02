@@ -52,6 +52,26 @@ Pins: orange outline = draft (amber for Ask), blue = working (hover for progress
 
 Practice app: the bridge keeps a small shop app ("Fieldnotes", from `bridge/playground/`) in its own git repo at `~/.tweak/playground` (`TWEAK_PLAYGROUND` moves it) and serves it at http://127.0.0.1:47321/playground/. The welcome page embeds it with Tweak already open, so the first real Ask or Edit can't touch your projects. **Reset the app** puts it back.
 
+## Tweak for Mac (no extension)
+
+A menu bar app that does what the extension does, in every app, plus screenshots and GIFs. Design: https://claude.ai/artifact/5FhoBd3osLtnVmnwj6RD2x
+
+```sh
+npm install
+mac/build.sh --install   # builds mac/build/Tweak.app, copies it to ~/Applications and starts it
+```
+
+It runs the bridge itself (Node and `claude` must be on your PATH). If an older `npm run bridge` is already on port 47321, stop it.
+
+Grant **Accessibility** (to know what you point at) and **Screen Recording** (pictures) in System Settings › Privacy & Security. Signed ad hoc, macOS forgets these on every rebuild. Signed with your Apple Development identity, they stay (the first build asks to use the key: Always Allow).
+
+- **⌥⇧C** point and comment, **⌥⇧A** ask: hover to highlight, click to pick, drag for an area, **W** window, **F** whole screen, **↑/↓** parent/child, **⇥** Edit/Ask, **esc** cancel. A localhost page in the browser finds its project from the port. For any other app, pick its project folder in the comment box (remembered per app).
+- **⌥⇧S** screenshot (same picking), **⌥⇧R** the last area again, **⌥⇧G** record a GIF (again to stop; clicks show as rings, 60 s max).
+- Results arrive as cards in the corner; the menu bar lists runs and recent captures. Shortcuts, save folder and GIF settings live in Settings.
+- `open tweak://comment` (also `ask`, `screenshot`, `record`, `repeat`, `settings`) for Raycast, Alfred or scripts.
+
+Not in yet: component and source line for web pages (needs the dev-only helper script), Retouch, scrolling screenshots and GIF trimming.
+
 ## How it works
 
 - `bridge/` — a WebSocket server on `127.0.0.1:47321` (plain HTTP on the same port serves only `/playground/`). It only accepts connections from Chrome extensions. For a localhost URL it finds the process listening on the port, its folder, and the git worktree and branch (`bridge/project.js`). A batch of comments becomes one `claude -p` run in that worktree, with progress streamed back and a per-comment result (`bridge/agent.js`). Each run gets only the tools its mode needs (`--tools`), and no MCP servers.

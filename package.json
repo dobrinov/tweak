@@ -1,6 +1,6 @@
 {
   "name": "tweak",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Comment on a web page and send the comments to your local coding agent.",
   "type": "module",

@@ -1,0 +1,190 @@
+import Foundation
+
+/// Runs the Node bridge (bundled in the app) and talks to it over its WebSocket,
+/// the same protocol the Chrome extension uses. If a bridge is already running on
+/// the port (say `npm run bridge` from the repo), Tweak just connects to that one.
+final class Bridge: NSObject {
+    static let port = 47321
+    /// Comments from the Mac app need the bridge to know `source: "mac"`, `folder` and screenshots.
+    static let minVersion = "0.7.0"
+
+    var onEvent: (([String: Any]) -> Void)?
+    var onStatus: ((Bool) -> Void)?
+    private(set) var connected = false { didSet { if oldValue != connected { onStatus?(connected) } } }
+
+    private var process: Process?
+    private var task: URLSessionWebSocketTask?
+    private lazy var session = URLSession(configuration: .default, delegate: nil, delegateQueue: .main)
+    private var pending: [String: ([String: Any]) -> Void] = [:]
+    private var nextId = 0
+    private var retry: Timer?
+    private var startedProcess = false
+
+    func start() {
+        connect()
+    }
+
+    func stop() {
+        process?.terminate()
+    }
+
+    // MARK: connection
+
+    private func connect() {
+        task?.cancel()
+        let t = session.webSocketTask(with: URL(string: "ws://127.0.0.1:\(Self.port)")!)
+        task = t
+        t.resume()
+        receive(t)
+    }
+
+    private func receive(_ t: URLSessionWebSocketTask) {
+        t.receive { [weak self] result in
+            guard let self, t === self.task else { return }
+            switch result {
+            case .success(let message):
+                self.connected = true
+                if case .string(let text) = message,
+                   let data = text.data(using: .utf8),
+                   let msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    self.handle(msg)
+                }
+                self.receive(t)
+            case .failure:
+                self.connected = false
+                for (_, cb) in self.pending { cb(["type": "error", "message": "The bridge went away."]) }
+                self.pending = [:]
+                self.launchIfNeeded()
+                self.scheduleRetry()
+            }
+        }
+    }
+
+    private func scheduleRetry() {
+        retry?.invalidate()
+        retry = Timer.scheduledTimer(withTimeInterval: startedProcess ? 1.0 : 2.0, repeats: false) { [weak self] _ in self?.connect() }
+    }
+
+    private func handle(_ msg: [String: Any]) {
+        let type = msg["type"] as? String ?? ""
+        if type == "ping" { send(["type": "pong"]); return }
+        if type == "hello", let v = msg["version"] as? String, v.compare(Self.minVersion, options: .numeric) == .orderedAscending {
+            onEvent?(["type": "bridgeError", "message": "An older Tweak bridge (\(v)) is running on port \(Self.port), probably `npm run bridge` in a terminal. Stop it and Tweak starts its own."])
+        }
+        if let replyTo = msg["replyTo"] as? String, let cb = pending.removeValue(forKey: replyTo) {
+            cb(msg)
+            return
+        }
+        onEvent?(msg)
+    }
+
+    func send(_ msg: [String: Any], reply: (([String: Any]) -> Void)? = nil) {
+        var m = msg
+        if let reply {
+            nextId += 1
+            let id = "mac-\(nextId)"
+            m["id"] = id
+            pending[id] = reply
+        }
+        guard connected, let data = try? JSONSerialization.data(withJSONObject: m), let text = String(data: data, encoding: .utf8) else {
+            reply?(["type": "error", "message": "Tweak's agent bridge isn't running yet."])
+            if let id = m["id"] as? String { pending.removeValue(forKey: id) }
+            return
+        }
+        task?.send(.string(text)) { _ in }
+    }
+
+    // MARK: the bundled bridge process
+
+    private func launchIfNeeded() {
+        if startedProcess { return }
+        guard let bridgeDir = Bundle.main.resourceURL?.appendingPathComponent("bridge"),
+              FileManager.default.fileExists(atPath: bridgeDir.appendingPathComponent("cli.js").path) else {
+            NSLog("Tweak: no bundled bridge; waiting for one on port \(Self.port)")
+            startedProcess = true
+            return
+        }
+        startedProcess = true
+        let env = Shell.loginEnvironment()
+        guard let node = Shell.which("node", path: env["PATH"] ?? "") else {
+            NSLog("Tweak: node not found on PATH")
+            onEvent?(["type": "bridgeError", "message": "Node.js wasn't found. Install it (brew install node) and reopen Tweak."])
+            return
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: node)
+        p.arguments = [bridgeDir.appendingPathComponent("cli.js").path, "connect"]
+        var environment = env
+        environment["TWEAK_WATCH"] = "0"
+        p.environment = environment
+        p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        let log = Paths.logs.appendingPathComponent("bridge.log")
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        if let handle = try? FileHandle(forWritingTo: log) {
+            p.standardOutput = handle
+            p.standardError = handle
+        }
+        p.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async { self?.startedProcess = false }
+        }
+        do {
+            try p.run()
+            process = p
+        } catch {
+            NSLog("Tweak: could not start the bridge: \(error)")
+        }
+    }
+}
+
+enum Shell {
+    private static var cached: [String: String]?
+
+    /// GUI apps get a bare PATH; ask the login shell for the real one so `node` and `claude` are found.
+    static func loginEnvironment() -> [String: String] {
+        if let cached { return cached }
+        var env = ProcessInfo.processInfo.environment
+        let shell = env["SHELL"] ?? "/bin/zsh"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: shell)
+        p.arguments = ["-l", "-c", "printf %s \"$PATH\""]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        if (try? p.run()) != nil {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            if let path = String(data: data, encoding: .utf8), !path.isEmpty { env["PATH"] = path }
+        }
+        let extra = ["/opt/homebrew/bin", "/usr/local/bin", "\(NSHomeDirectory())/.local/bin", "\(NSHomeDirectory())/.claude/local"]
+        let current = (env["PATH"] ?? "/usr/bin:/bin").split(separator: ":").map(String.init)
+        env["PATH"] = (current + extra.filter { !current.contains($0) }).joined(separator: ":")
+        cached = env
+        return env
+    }
+
+    static func which(_ name: String, path: String) -> String? {
+        for dir in path.split(separator: ":") {
+            let candidate = "\(dir)/\(name)"
+            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+        }
+        return nil
+    }
+}
+
+enum Paths {
+    static let support: URL = {
+        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Tweak")
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }()
+    static let shots: URL = {
+        let u = support.appendingPathComponent("shots")
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }()
+    static let logs: URL = {
+        let u = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/Tweak")
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }()
+}

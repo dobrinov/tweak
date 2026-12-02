@@ -65,3 +65,10 @@ export async function resolveProject(pageUrl) {
   const { root, branch, worktree } = await gitInfo(cwd);
   return { name: path.basename(root), folder: root, servedFrom: cwd, branch, worktree, port };
 }
+
+// A folder the user picked (the Mac app, for apps that aren't web pages on localhost).
+export async function projectForFolder(folder) {
+  if (!folder || !path.isAbsolute(folder)) return null;
+  const { root, branch, worktree } = await gitInfo(folder);
+  return { name: path.basename(root), folder: root, servedFrom: folder, branch, worktree, port: null };
+}
