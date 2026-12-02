@@ -236,12 +236,13 @@ async function sendBatch(url, list) {
     type: "sendBatch",
     url,
     noProject: await noProjectFor(url),
-    comments: list.map(({ id, text, mode, selector, html, pageUrl, thread, reference }) => ({
+    comments: list.map(({ id, text, mode, selector, html, area, pageUrl, thread, reference }) => ({
       id,
       text,
       mode,
       selector,
       html,
+      area: area || null,
       url: pageUrl,
       thread: thread || [],
       reference: reference || null,

@@ -335,28 +335,84 @@
     state.picking = true;
     setPageCursor("#C2410C");
     document.addEventListener("mousemove", onPickMove, true);
+    document.addEventListener("mousedown", onPickDown, true);
+    document.addEventListener("mouseup", onPickUp, true);
     document.addEventListener("click", onPickClick, true);
     renderToolbar();
   }
 
   function stopPicking() {
     state.picking = false;
+    pickDrag = null;
     clearPageCursor();
-    if (ui) ui.hover.classList.remove("retouch");
+    if (ui) ui.hover.classList.remove("retouch", "marquee");
     document.removeEventListener("mousemove", onPickMove, true);
+    document.removeEventListener("mousedown", onPickDown, true);
+    document.removeEventListener("mouseup", onPickUp, true);
     document.removeEventListener("click", onPickClick, true);
     if (ui) ui.hover.style.display = "none";
     if (ui) renderToolbar();
   }
 
+  // Pressing and dragging while picking draws a box around an area; a plain click picks one element.
+  const DRAG_MIN = 6;
+  let pickDrag = null; // {x1, y1, x2, y2, moved}
+  let swallowClick = false;
+  const dragRect = (d) => {
+    const left = Math.min(d.x1, d.x2);
+    const top = Math.min(d.y1, d.y2);
+    return { left, top, right: Math.max(d.x1, d.x2), bottom: Math.max(d.y1, d.y2), width: Math.abs(d.x2 - d.x1), height: Math.abs(d.y2 - d.y1) };
+  };
+
+  function onPickDown(e) {
+    if (isOurs(e) || e.button !== 0) return;
+    e.preventDefault(); // no text selection or native drag while drawing
+    pickDrag = { x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY, moved: false };
+  }
+
   function onPickMove(e) {
+    if (pickDrag) {
+      pickDrag.x2 = e.clientX;
+      pickDrag.y2 = e.clientY;
+      if (!pickDrag.moved && Math.hypot(pickDrag.x2 - pickDrag.x1, pickDrag.y2 - pickDrag.y1) >= DRAG_MIN) pickDrag.moved = true;
+      if (pickDrag.moved) {
+        ui.hover.classList.add("marquee");
+        placeBox(ui.hover, dragRect(pickDrag));
+        return;
+      }
+    }
     if (isOurs(e)) return (ui.hover.style.display = "none");
     const el = document.elementFromPoint(e.clientX, e.clientY);
     if (!el || el === host) return;
     placeBox(ui.hover, el.getBoundingClientRect());
   }
 
+  function onPickUp(e) {
+    const d = pickDrag;
+    pickDrag = null;
+    ui.hover.classList.remove("marquee");
+    if (!d?.moved) return; // a click: onPickClick handles it
+    e.preventDefault();
+    e.stopPropagation();
+    swallowClick = true; // the click that follows this mouseup
+    setTimeout(() => (swallowClick = false));
+    const rect = dragRect(d);
+    if (rect.width < DRAG_MIN || rect.height < DRAG_MIN) return;
+    const { only, anchor, area } = readArea(rect);
+    stopPicking();
+    if (state.retouchPick) {
+      state.retouchPick = false;
+      openRetouchComposer(only || anchor);
+    } else openComposer(only || anchor, only ? null : area);
+  }
+
   function onPickClick(e) {
+    if (swallowClick) {
+      swallowClick = false;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (isOurs(e)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -369,17 +425,163 @@
     } else openComposer(el);
   }
 
+  // ---- areas ---------------------------------------------------------------
+
+  // Works out what a box drawn over the page means, from what the user can actually see in it:
+  // it samples the box with hit tests, so only the topmost painted elements count (not ones hidden
+  // behind overlays, clipped by a scroller, invisible or off screen).
+  const MAX_AREA_ITEMS = 12;
+  const INSIDE = 0.9; // an element counts as selected when this share of its visible part is in the box
+  const visibleRect = (el) => {
+    const r = el.getBoundingClientRect();
+    const left = Math.max(0, r.left);
+    const top = Math.max(0, r.top);
+    const right = Math.min(window.innerWidth, r.right);
+    const bottom = Math.min(window.innerHeight, r.bottom);
+    return { left, top, right, bottom, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+  };
+  const overlap = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+  const areaOf = (r) => r.width * r.height;
+  // Share of the element's visible part that lies inside the box.
+  const insideShare = (el, box) => {
+    const v = visibleRect(el);
+    return areaOf(v) ? overlap(v, box) / areaOf(v) : 0;
+  };
+
+  function readArea(box) {
+    // Sample the box on a grid (at most 24×24) and keep what's on top at each point.
+    const cols = Math.max(3, Math.min(24, Math.round(box.width / 16)));
+    const rows = Math.max(3, Math.min(24, Math.round(box.height / 16)));
+    const hits = new Map(); // element -> number of samples it was on top for
+    for (let i = 0; i < cols; i += 1) {
+      for (let j = 0; j < rows; j += 1) {
+        const x = box.left + ((i + 0.5) * box.width) / cols;
+        const y = box.top + ((j + 0.5) * box.height) / rows;
+        const el = underCursor(x, y);
+        if (el) hits.set(el, (hits.get(el) || 0) + 1);
+      }
+    }
+    const samples = cols * rows;
+
+    // The anchor is the smallest element that holds every visible thing in the box (and the box itself).
+    let anchor = null;
+    for (const el of hits.keys()) anchor = anchor ? commonAncestor(anchor, el) : el;
+    anchor = anchor || document.body;
+    while (anchor !== document.body && anchor.parentElement && overlap(anchor.getBoundingClientRect(), box) < areaOf(box) * 0.9) anchor = anchor.parentElement;
+
+    // What's selected: for each hit, the outermost ancestor (below the anchor) that is mostly inside the box.
+    const picked = new Set();
+    const partly = new Map(); // element -> share of the box it covers, for hits that spill outside the box
+    for (const [el, n] of hits) {
+      let best = insideShare(el, box) >= INSIDE ? el : null;
+      for (let p = el.parentElement; p && p !== anchor && p !== document.body; p = p.parentElement) {
+        if (insideShare(p, box) >= INSIDE) best = p;
+        else break;
+      }
+      if (best) picked.add(best);
+      else partly.set(el, (partly.get(el) || 0) + n / samples);
+    }
+    let items = [...picked].filter((el) => ![...picked].some((o) => o !== el && o.contains(el)));
+    items.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    // Partly covered: drop containers of what's selected (they're just the background around it),
+    // then report the outermost such element (a card, not its heading and image too).
+    for (const el of [...partly.keys()]) if (items.some((i) => el.contains(i))) partly.delete(el);
+    for (const el of [...partly.keys()]) {
+      const outer = [...partly.keys()].find((o) => o !== el && o.contains(el));
+      if (outer) {
+        partly.set(outer, partly.get(outer) + partly.get(el));
+        partly.delete(el);
+      }
+    }
+    const partial = [...partly]
+      .filter(([el]) => !items.some((i) => i.contains(el)))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([el, share]) => ({ el, share }));
+
+    // A box drawn snugly around a single element is just that element.
+    if (items.length === 1 && !partial.length) {
+      const v = visibleRect(items[0]);
+      if (overlap(v, box) / Math.max(areaOf(v), areaOf(box)) > 0.8) return { only: items[0] };
+    }
+
+    const truncated = items.length > MAX_AREA_ITEMS;
+    items = items.slice(0, MAX_AREA_ITEMS);
+    const a = anchor.getBoundingClientRect();
+    const snippet = (el, n) => {
+      const html = el.outerHTML;
+      return html.length > n ? `${html.slice(0, n)}…` : html;
+    };
+    return {
+      anchor,
+      area: {
+        // The box relative to the anchor, so it follows the anchor when the page scrolls or reflows.
+        dx: box.left - a.left,
+        dy: box.top - a.top,
+        width: box.width,
+        height: box.height,
+        viewport: { width: window.innerWidth, height: window.innerHeight, x: Math.round(box.left), y: Math.round(box.top) },
+        items: items.map((el) => ({ selector: cssPath(el), html: snippet(el, 1200) })),
+        truncated,
+        partly: partial.map(({ el, share }) => ({ selector: cssPath(el), tag: describe(el), share: Math.round(share * 100) })),
+        text: visibleText(anchor, box),
+      },
+    };
+  }
+
+  function commonAncestor(a, b) {
+    let n = a;
+    while (n && !n.contains(b)) n = n.parentElement;
+    return n || document.body;
+  }
+
+  // The text the user can see inside the box: text nodes whose lines fall in it and aren't covered.
+  function visibleText(anchor, box) {
+    const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    const out = [];
+    let len = 0;
+    let seen = 0;
+    for (let node = walker.nextNode(); node && seen < 4000 && len < 1500; node = walker.nextNode()) {
+      seen += 1;
+      if (!node.textContent.trim()) continue;
+      range.selectNodeContents(node);
+      const parts = [...range.getClientRects()].filter((r) => overlap(r, box) > areaOf(r) * 0.5);
+      if (!parts.length) continue;
+      const r = parts[0];
+      const top = underCursor(r.left + r.width / 2, r.top + r.height / 2);
+      if (!top || !(top.contains(node) || node.parentElement?.contains(top))) continue;
+      const t = node.textContent.replace(/\s+/g, " ").trim();
+      out.push(t);
+      len += t.length + 1;
+    }
+    const text = out.join(" ");
+    return text.length > 1500 ? `${text.slice(0, 1500)}…` : text;
+  }
+
+  // Where a comment sits on screen now: its area if it has one, else its element. Null if gone.
+  function targetRect(c) {
+    const el = find(c.selector);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!c.area) return r;
+    const left = r.left + c.area.dx;
+    const top = r.top + c.area.dy;
+    return { left, top, right: left + c.area.width, bottom: top + c.area.height, width: c.area.width, height: c.area.height };
+  }
+
   function placeBox(box, r) {
     Object.assign(box.style, { display: "block", left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
   }
 
   // ---- composer ------------------------------------------------------------
 
-  function openComposer(el) {
+  // `area` (optional) is a box the user drew: `el` is then the element that holds it (see readArea).
+  function openComposer(el, area = null) {
     const selector = cssPath(el);
     const canEdit = Boolean(state.project);
     let mode = canEdit ? "edit" : "ask";
-    const outline = h("div", { class: "outline" });
+    const outline = h("div", { class: `outline ${area ? "area" : ""}` });
     const text = h("textarea", { class: "c-text", "aria-label": "Comment", rows: 3 });
     const askBtn = h("button", { class: "seg", onclick: () => setMode("ask") }, "Ask");
     const editBtn = h(
@@ -409,7 +611,7 @@
       askBtn.setAttribute("aria-pressed", String(m === "ask"));
       editBtn.setAttribute("aria-pressed", String(m === "edit"));
       outline.classList.toggle("ask", m === "ask");
-      text.placeholder = m === "ask" ? "Ask about this…" : "What should change?";
+      text.placeholder = m === "ask" ? (area ? "Ask about this area…" : "Ask about this…") : area ? "What should change here?" : "What should change?";
       text.focus();
     }
     text.addEventListener("keydown", (e) => {
@@ -426,7 +628,7 @@
       } else if (e.key === "Escape") closeComposer();
     });
     ui.layer.replaceChildren(outline, box);
-    state.composer = { el, selector, outline, box, text };
+    state.composer = { el, selector, area, outline, box, text };
     positionComposer();
     setMode(mode);
 
@@ -438,7 +640,9 @@
         text: value,
         mode,
         selector,
-        html: el.outerHTML.slice(0, 8000),
+        // For an area the items inside it carry their own HTML; the holder could be the whole page.
+        html: area ? "" : el.outerHTML.slice(0, 8000),
+        area,
         pageUrl: pageUrl(),
       };
       const saved = await send({ type: "addDraft", comment });
@@ -446,7 +650,7 @@
       closeComposer();
       render();
       // The before picture must exist before the agent can change the page.
-      if (saved && mode === "edit") await capture(el, saved.id, "before");
+      if (saved && mode === "edit") await capture(targetRect(saved) || el, saved.id, "before");
       if (saved && state.sendNow) {
         const res = await send({ type: "sendOne", id: saved.id });
         if (res && res.ok === false && res.error) toast(res.error);
@@ -457,7 +661,7 @@
   function positionComposer() {
     const c = state.composer;
     if (!c) return;
-    const r = c.el.getBoundingClientRect();
+    const r = targetRect(c) || c.el.getBoundingClientRect();
     placeBox(c.outline, r);
     const w = 340;
     const left = Math.min(Math.max(8, r.right - w), window.innerWidth - w - 8);
@@ -501,14 +705,19 @@
     positionPins();
   }
 
+  const FINISHED = new Set(["done", "resolved", "answered"]);
+
   function positionPins() {
     if (!ui) return;
     let orphanY = 16;
     for (const pin of ui.pins.children) {
       const c = pin.dataset.rid ? state.retouches.find((r) => r.id === pin.dataset.rid) : state.comments.get(pin.dataset.id);
-      const el = c && find(c.selector);
-      if (el) {
-        const r = el.getBoundingClientRect();
+      const r = c && (pin.dataset.rid ? find(c.selector)?.getBoundingClientRect() : targetRect(c));
+      // A finished comment whose element is gone (often the agent's own edit changed the markup) has
+      // nothing left to point at: it stays in the list (L) but gets no pin.
+      pin.hidden = !r && !pin.dataset.rid && FINISHED.has(c?.status);
+      if (pin.hidden) continue;
+      if (r) {
         pin.style.left = `${Math.min(window.innerWidth - 34, Math.max(4, r.right - 13))}px`;
         pin.style.top = `${Math.min(window.innerHeight - 34, Math.max(4, r.top - 13))}px`;
       } else {
@@ -1316,11 +1525,11 @@
   const nextFrame = () =>
     Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, 120))]);
 
-  // Screenshots the part of the element that is on screen, with Tweak's own UI hidden.
-  async function capture(el, id, which) {
+  // Screenshots the part of the element (or box) that is on screen, with Tweak's own UI hidden.
+  async function capture(target, id, which) {
     // Tab screenshots are of the top page; inside a frame the element's box would point at the wrong place.
     if (inFrame) return false;
-    const r = el.getBoundingClientRect();
+    const r = target instanceof Element ? target.getBoundingClientRect() : target;
     const x = Math.max(0, r.left);
     const y = Math.max(0, r.top);
     const width = Math.min(window.innerWidth, r.right) - x;
@@ -1343,13 +1552,12 @@
       const list = (await send({ type: "pendingAfter", url: pageUrl() })) || [];
       let left = 0;
       for (const c of list) {
-        const el = find(c.selector);
-        const r = el?.getBoundingClientRect();
-        if (!el || r.bottom < 0 || r.top > window.innerHeight) {
+        const r = targetRect(c);
+        if (!r || r.bottom < 0 || r.top > window.innerHeight) {
           left += 1;
           continue;
         }
-        if (!(await capture(el, c.id, "after"))) left += 1;
+        if (!(await capture(r, c.id, "after"))) left += 1;
         await new Promise((res) => setTimeout(res, 600)); // Chrome allows ~2 captures a second
       }
       afterPending = left;
@@ -1406,10 +1614,9 @@
     root.append(beforeLayer);
     const list = [...state.comments.values()].filter((c) => c.page === pageKey() && c.hasBefore && c.mode !== "ask" && c.status !== "draft");
     for (const c of list) {
-      const el = find(c.selector);
+      const r = targetRect(c);
       const imgs = await send({ type: "getImages", id: c.id });
-      if (!el || !imgs?.before || !beforeLayer) continue;
-      const r = el.getBoundingClientRect();
+      if (!r || !imgs?.before || !beforeLayer) continue;
       const size = c.beforeRect || { width: r.width, height: r.height };
       const img = h("img", { class: "before-img", alt: `Before: ${c.text}`, src: imgs.before });
       Object.assign(img.style, { left: `${Math.max(0, r.left)}px`, top: `${Math.max(0, r.top)}px`, width: `${size.width}px`, height: `${size.height}px` });
@@ -1720,6 +1927,8 @@
   .icon-btn:hover { background: #F3F3F1; }
   .ico-copy { width: 12px; height: 12px; border: 2px solid #3F4147; border-radius: 2px; box-shadow: 3px -3px 0 -1px #fff, 3px -3px 0 1px #3F4147; }
   .ico-folder { width: 16px; height: 12px; border: 2px solid #3F4147; border-radius: 2px 3px 3px 3px; }
+  .pin[hidden] { display: none; }
+  .hover.marquee, .outline.area { border-style: dashed; border-radius: 2px; background: rgba(194,65,12,.08); }
   .hover.retouch, .outline.retouch { border-color: #0F766E; }
   .hover.retouch { background: rgba(15,118,110,.06); }
   .c-mode.teal { color: #0F766E; background: #F0FDFA; }

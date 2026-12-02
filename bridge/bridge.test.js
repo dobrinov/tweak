@@ -29,6 +29,35 @@ test("buildPrompt includes every comment and trims long HTML", () => {
   assert.match(prompt, /…\(trimmed\)/);
 });
 
+test("buildPrompt describes an area comment by what is visible in the box", () => {
+  const prompt = buildPrompt([
+    {
+      id: "a",
+      text: "Tighten this up",
+      mode: "edit",
+      selector: "main > section",
+      html: "",
+      url: "http://localhost:3000/",
+      area: {
+        dx: 10,
+        dy: 20,
+        width: 300,
+        height: 120,
+        viewport: { width: 1280, height: 800, x: 40, y: 200 },
+        items: [{ selector: "main > section > h2", html: "<h2>Plans</h2>" }],
+        partly: [{ selector: "main > section > ul", tag: "ul", share: 40 }],
+        text: "Plans Starter",
+      },
+    },
+  ]);
+  assert.match(prompt, /Area: a 300×120 px box at \(40, 200\) in a 1280×800 px browser window/);
+  assert.match(prompt, /Smallest element holding the box: main > section/);
+  assert.match(prompt, /- main > section > h2\n<h2>Plans<\/h2>/);
+  assert.match(prompt, /Partly inside the box: main > section > ul \(40% of the box\)/);
+  assert.match(prompt, /Text visible in the box: "Plans Starter"/);
+  assert.doesNotMatch(prompt, /Element HTML/);
+});
+
 test("runBatch reports progress then a result per comment", async () => {
   const events = [];
   await new Promise((resolve) => {

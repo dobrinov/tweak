@@ -35,6 +35,7 @@ export function buildPrompt(comments, { hasCode = true } = {}) {
       : "The user left questions on a web page they are looking at. You have no access to its source code: answer from the page URL and the element HTML below, and fetch the page if that helps.",
     "Handle every comment below. For an Edit comment, change the code so the page does what the comment asks. For an Ask comment, answer the question and do not change any files.",
     "Each comment comes with the page URL, a CSS selector and the HTML of the element it is pinned to. Use them to find what the user means.",
+    "Some comments are on an area: the user drew a box over the page instead of clicking one element. Those list what was visible on top inside the box (elements hidden behind overlays or scrolled out of view are left out), the elements only partly inside it, and the text they could read there. The comment is about that part of the page as a whole, not about the element that happens to hold it.",
     "Keep each change focused on its comment. Do not start or restart dev servers.",
     "When you are finished, report one result per comment id: status \"done\" or \"failed\", a one-sentence summary written to the user, and the files you changed.",
     "For an Ask comment, also put the full answer in `answer`: Markdown, short, with a code snippet when it helps.",
@@ -42,12 +43,9 @@ export function buildPrompt(comments, { hasCode = true } = {}) {
   ];
   for (const c of comments) {
     const html = (c.html || "").slice(0, MAX_HTML);
-    parts.push(
-      `<comment id="${c.id}" mode="${c.mode === "ask" ? "Ask" : "Edit"}">`,
-      `Page: ${c.url}`,
-      `Selector: ${c.selector}`,
-      `Element HTML:\n${html}${(c.html || "").length > MAX_HTML ? "\n…(trimmed)" : ""}`,
-    );
+    parts.push(`<comment id="${c.id}" mode="${c.mode === "ask" ? "Ask" : "Edit"}">`, `Page: ${c.url}`);
+    if (c.area) parts.push(...describeArea(c));
+    else parts.push(`Selector: ${c.selector}`, `Element HTML:\n${html}${(c.html || "").length > MAX_HTML ? "\n…(trimmed)" : ""}`);
     if (c.reference) {
       const ref = c.reference;
       parts.push(
@@ -61,6 +59,28 @@ export function buildPrompt(comments, { hasCode = true } = {}) {
     parts.push(`${c.thread?.length ? "Follow-up" : "Comment"}: ${c.text}`, "</comment>", "");
   }
   return parts.join("\n");
+}
+
+// An area comment: a box the user drew, described by what they could see inside it.
+export function describeArea(c) {
+  const a = c.area;
+  const v = a.viewport || {};
+  const lines = [
+    `Area: a ${Math.round(a.width)}×${Math.round(a.height)} px box at (${v.x}, ${v.y}) in a ${v.width}×${v.height} px browser window.`,
+    `Smallest element holding the box: ${c.selector}`,
+  ];
+  let budget = MAX_HTML * 2;
+  if (a.items?.length) {
+    lines.push(`Visible elements inside the box${a.truncated ? " (the first " + a.items.length + ")" : ""}:`);
+    for (const item of a.items) {
+      const html = (item.html || "").slice(0, Math.max(200, budget));
+      budget -= html.length;
+      lines.push(`- ${item.selector}\n${html}`);
+    }
+  } else lines.push("No element lies mostly inside the box: it marks a region of the elements below.");
+  if (a.partly?.length) lines.push(`Partly inside the box: ${a.partly.map((p) => `${p.selector} (${p.share}% of the box)`).join("; ")}`);
+  if (a.text) lines.push(`Text visible in the box: "${a.text}"`);
+  return lines;
 }
 
 function describeTool(block) {
