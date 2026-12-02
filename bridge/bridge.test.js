@@ -299,3 +299,48 @@ test("Mac app comments: accessibility info, screenshot and --add-dir", async () 
   assert.match(prompt, /read it to see\): \/tmp\/shots\/m1.png/);
   assert.equal(toolsFor({ hasCode: false, editsAllowed: false, images: true }), "WebFetch,Read");
 });
+
+test("local pages connect only as the dev helper, and answer inspect requests", async () => {
+  const wss = await startServer({ port: 0, log: () => {} });
+  const port = wss.address().port;
+  const res = await fetch(`http://127.0.0.1:${port}/tweak.js`);
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /__tweakHelper/);
+
+  const open = (ws) => new Promise((r) => ws.once("open", r));
+  const next = (ws, pred) => new Promise((r) => ws.on("message", (raw) => { const m = JSON.parse(raw); if (pred(m)) r(m); }));
+
+  // A page on localhost:5173 runs the helper.
+  const page = new WebSocket(`ws://127.0.0.1:${port}`, { origin: "http://localhost:5173" });
+  await open(page);
+  page.on("message", (raw) => {
+    const m = JSON.parse(raw);
+    if (m.type === "inspect") page.send(JSON.stringify({ type: "inspectResult", requestId: m.requestId, found: true, selector: "button.pay", component: "PayButton", source: { file: "src/InvoiceFooter.tsx", line: 41 }, seen: m.rect }));
+  });
+  page.send(JSON.stringify({ type: "helperHello", url: "http://localhost:5173/invoices/1", visible: true, focused: true }));
+
+  // It may not run the agent.
+  page.send(JSON.stringify({ id: 9, type: "sendBatch", url: "http://localhost:5173/", comments: [{ id: "x", mode: "edit", text: "rm -rf" }] }));
+  const refused = await next(page, (m) => m.type === "error");
+  assert.match(refused.message, /only answer/);
+
+  // The Mac app (no Origin) asks what's at a spot on that page.
+  const app = new WebSocket(`ws://127.0.0.1:${port}`);
+  await open(app);
+  const answer = next(app, (m) => m.type === "inspected");
+  app.send(JSON.stringify({ id: 1, type: "inspect", url: "http://localhost:5173/invoices/1", rect: { x: 10, y: 20, width: 80, height: 30 } }));
+  const got = await answer;
+  assert.equal(got.found, true);
+  assert.equal(got.component, "PayButton");
+  assert.deepEqual(got.seen, { x: 10, y: 20, width: 80, height: 30 });
+  assert.equal(got.helpers, 1);
+
+  // No helper on another port.
+  const none = next(app, (m) => m.type === "inspected" && m.replyTo === 2);
+  app.send(JSON.stringify({ id: 2, type: "inspect", url: "http://localhost:3000/", rect: { x: 0, y: 0, width: 1, height: 1 } }));
+  assert.deepEqual({ found: (await none).found, helpers: (await none).helpers }, { found: false, helpers: 0 });
+
+  page.close();
+  app.close();
+  wss.close();
+});

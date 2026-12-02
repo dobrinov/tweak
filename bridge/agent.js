@@ -71,7 +71,7 @@ export function describeMac(c) {
   const lines = [`Made with the Tweak Mac app in ${c.app || "an app"}${c.window ? `, window "${c.window}"` : ""}.`];
   if (c.url) lines.push(`Page: ${c.url}`);
   lines.push(
-    c.area ? "The user drew a box on the screen. What macOS accessibility reports inside it:" : "The element, as macOS accessibility reports it (role, label, value, DOM id and classes when it's a web page; not HTML):",
+    c.area ? "The user drew a box on the screen. What Tweak found inside it:" : "What Tweak knows about it (from the page's dev helper when the app loads it, and from macOS accessibility):",
     (c.html || "").slice(0, MAX_HTML * 2),
   );
   if (c.selector) lines.push(`Selector guess: ${c.selector}`);

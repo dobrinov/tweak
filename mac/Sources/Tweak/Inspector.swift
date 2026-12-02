@@ -23,6 +23,9 @@ struct Picked {
     var details: String      // the long description the agent gets
     var selector: String?
     var isArea = false
+    var component: String?      // from the dev helper: PayButton
+    var source: String?         // src/InvoiceFooter.tsx:41
+    var helperMissing = false   // a localhost page without the dev helper
 }
 
 enum Inspector {

@@ -106,7 +106,18 @@ final class Composer: NSObject, NSTextViewDelegate {
 
         var attachments: [NSView] = []
         if image != nil { attachments.append(Composer.check(picked.isArea ? "Screenshot of the area" : "Screenshot of the selection")) }
+        if let c = picked.component {
+            attachments.append(Composer.check("<\(c)>\(picked.source.map { " in \($0)" } ?? "")"))
+        }
         attachments.append(Composer.check(picked.selector.map { "\($0) · \(picked.app)" } ?? "What macOS knows about it: role, label, text"))
+        if picked.helperMissing {
+            let add = ActionButton(title: "Add Tweak's dev helper for component and source line…") { [weak self] in self?.askForHelper() }
+            add.isBordered = false
+            add.contentTintColor = Theme.accent
+            add.font = .systemFont(ofSize: 11, weight: .medium)
+            add.toolTip = PageHelper.scriptTag
+            attachments.append(add)
+        }
         if let t = thread, !t.isEmpty { attachments.append(Composer.check("The earlier answer")) }
 
         modeControl.target = self
@@ -327,6 +338,15 @@ final class Composer: NSObject, NSTextViewDelegate {
             return true
         }
         return false
+    }
+
+    /// Turns this comment into the request to add the dev helper to the app.
+    private func askForHelper() {
+        textView.string = PageHelper.installRequest
+        ask = false
+        modeControl.selectedSegment = 0
+        updateState()
+        panel.makeFirstResponder(textView)
     }
 
     @objc func close() {

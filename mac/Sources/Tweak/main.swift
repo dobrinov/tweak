@@ -73,7 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, let result else { return }
             Task { @MainActor in
                 let image = Capture.hasAccess ? await self.image(for: result, padding: result.kind == .element ? 24 : 0) : nil
-                self.openComposer(picked: result.picked, image: image, ask: result.ask)
+                let picked = await PageHelper.enrich(result.picked, bridge: self.bridge)
+                self.openComposer(picked: picked, image: image, ask: result.ask)
             }
         }
     }

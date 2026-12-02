@@ -68,9 +68,10 @@ Grant **Accessibility** (to know what you point at) and **Screen Recording** (pi
 - **⌥⇧C** point and comment, **⌥⇧A** ask: hover to highlight, click to pick, drag for an area, **W** window, **F** whole screen, **↑/↓** parent/child, **⇥** Edit/Ask, **esc** cancel. A localhost page in the browser finds its project from the port. For any other app, pick its project folder in the comment box (remembered per app).
 - **⌥⇧S** screenshot (same picking), **⌥⇧R** the last area again, **⌥⇧G** record a GIF (again to stop; clicks show as rings, 60 s max).
 - Results arrive as cards in the corner; the menu bar lists runs and recent captures. Shortcuts, save folder and GIF settings live in Settings.
+- **Component and source line**: add the dev helper to your app, in development only: `<script src="http://127.0.0.1:47321/tweak.js" async></script>` (or click **Add Tweak's dev helper…** in the comment box and the agent adds it). Then a pick on that page tells the agent the element, its HTML, and the React, Vue, Svelte or Angular component and the file that renders it. Pages connect to the bridge only as helpers: they can answer what's at a spot on the screen, nothing else.
 - `open tweak://comment` (also `ask`, `screenshot`, `record`, `repeat`, `settings`) for Raycast, Alfred or scripts.
 
-Not in yet: component and source line for web pages (needs the dev-only helper script), Retouch, scrolling screenshots and GIF trimming.
+Not in yet: Retouch, scrolling screenshots and GIF trimming.
 
 ## How it works
 

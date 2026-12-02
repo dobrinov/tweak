@@ -2,7 +2,8 @@
 // connections from web pages (only chrome-extension:// origins, or local tools with no Origin).
 import { WebSocketServer } from "ws";
 import http from "node:http";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
 import { resolveProject, localPort, projectForFolder } from "./project.js";
@@ -12,6 +13,20 @@ import { saveScreenshot, reveal } from "./files.js";
 import { watchFolder } from "./watch.js";
 
 export const DEFAULT_PORT = 47321;
+const HELPER = fileURLToPath(new URL("./helper.js", import.meta.url));
+const INSPECT_TIMEOUT = 700;
+
+// Pages on your own machine may connect, but only as the dev helper (see helper.js):
+// they can answer "what's here?" and nothing else. Other websites are refused.
+export function isLocalPage(origin) {
+  try {
+    const u = new URL(origin);
+    return (u.protocol === "http:" || u.protocol === "https:") && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+const HELPER_MESSAGES = new Set(["helperHello", "inspectResult", "pong"]);
 const VERSION = "0.7.0";
 // Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
 const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
@@ -19,12 +34,77 @@ const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch, retouch = runRetouch, watch, playground = PLAYGROUND_DIR } = {}) {
   // Plain HTTP on the same port serves the practice app at /playground/ (GET only, nothing else).
   const server = http.createServer((req, res) => {
+    if (req.method === "GET" && new URL(req.url, "http://localhost").pathname === "/tweak.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      return res.end(readFileSync(HELPER));
+    }
     servePlayground(req, res, playground).catch(() => res.writeHead(500).end());
   });
   const wss = new WebSocketServer({
     server,
-    verifyClient: ({ origin }) => !origin || origin.startsWith("chrome-extension://"),
+    verifyClient: ({ origin }) => !origin || origin.startsWith("chrome-extension://") || isLocalPage(origin),
   });
+  const helpers = new Map(); // ws -> {port, url, active}
+  const inspecting = new Map(); // requestId -> {resolve}
+  let inspectId = 0;
+
+  // Asks the helpers on the page's port what's at a spot on the screen; the most
+  // recently active page answers first, and the first one that finds something wins.
+  const inspect = (msg) => {
+    const port = localPort(msg.url);
+    const candidates = [...helpers].filter(([, h]) => h.port === port).sort((a, b) => b[1].active - a[1].active);
+    if (!candidates.length) return Promise.resolve({ found: false, helpers: 0 });
+    return new Promise((resolve) => {
+      let left = candidates.length;
+      const ids = [];
+      const finish = (result) => {
+        for (const id of ids) inspecting.delete(id);
+        clearTimeout(timer);
+        resolve({ ...result, helpers: candidates.length });
+      };
+      const timer = setTimeout(() => finish({ found: false, reason: "timeout" }), INSPECT_TIMEOUT);
+      for (const [ws] of candidates) {
+        const requestId = `i${++inspectId}`;
+        ids.push(requestId);
+        inspecting.set(requestId, (result) => {
+          if (result.found) finish(result);
+          else if (--left === 0) finish(result);
+        });
+        ws.send(JSON.stringify({ type: "inspect", requestId, rect: msg.rect, area: Boolean(msg.area) }));
+      }
+    });
+  };
+
+  const helperConnection = (ws, origin) => {
+    const port = localPort(origin);
+    helpers.set(ws, { port, url: origin, active: Date.now() });
+    ws.send(JSON.stringify({ type: "hello", version: VERSION, role: "helper" }));
+    const ping = setInterval(() => ws.readyState === ws.OPEN && ws.send(JSON.stringify({ type: "ping" })), 20000);
+    ws.on("close", () => {
+      clearInterval(ping);
+      helpers.delete(ws);
+    });
+    ws.on("message", (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (!HELPER_MESSAGES.has(msg.type)) return ws.send(JSON.stringify({ type: "error", replyTo: msg.id, message: "Pages can only answer Tweak's questions." }));
+      const h = helpers.get(ws);
+      if (msg.type === "helperHello" && h) {
+        h.url = String(msg.url || origin).slice(0, 2000);
+        if (msg.visible !== false) h.active = Date.now() + (msg.focused ? 1 : 0);
+      }
+      if (msg.type === "inspectResult") {
+        const done = inspecting.get(msg.requestId);
+        if (!done) return;
+        const { type: _t, requestId: _r, ...result } = msg;
+        done(result);
+      }
+    });
+  };
   wss.on("close", () => server.close());
   const running = new Map(); // commentId -> {stop, folder}
 
@@ -35,7 +115,9 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
     return { name: "tweak-playground", folder: playground, servedFrom: playground, branch: "main", port: server.address().port, playground: true };
   };
 
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, req) => {
+    const origin = req.headers.origin;
+    if (origin && isLocalPage(origin)) return helperConnection(ws, origin);
     const send = (msg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
     const broadcast = (msg) => {
       for (const client of wss.clients) if (client.readyState === client.OPEN) client.send(JSON.stringify(msg));
@@ -121,6 +203,10 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
             await resetPlayground(playground);
             log(`playground reset: ${playground}`);
             reply({ type: "ok" });
+            break;
+          }
+          case "inspect": {
+            reply({ type: "inspected", ...(await inspect(msg)) });
             break;
           }
           case "pong":
