@@ -52,12 +52,20 @@ final class Overlay {
     var dragStart: CGPoint?
     var dragRect: CGRect?
     var optionDown = false
+    var windowMode = false   // the toolbar's Window button: like holding ⌥ until you pick
 
     private var stack: [AXUIElement] = []      // ↑ walks up, ↓ comes back
     private var hoverWindow: ScreenWindow?
     private var lastQuery = Date.distantPast
     private var trailing: Timer?
     private var monitors: [Any] = []
+    private var toolbar: PickToolbar?
+
+    /// A speech bubble while commenting (with a ? when asking), a crosshair for captures.
+    var cursor: NSCursor {
+        if case .comment = purpose { return BubbleCursor.get(ask: ask) }
+        return .crosshair
+    }
 
     static func start(_ purpose: PickPurpose, completion: @escaping (PickResult?) -> Void) {
         current?.finish(nil)
@@ -91,7 +99,10 @@ final class Overlay {
         NSApp.activate(ignoringOtherApps: true)
         let mouse = NSEvent.mouseLocation
         (windows.first { $0.frame.contains(mouse) } ?? windows.first)?.makeKey()
-        NSCursor.crosshair.push()
+        cursor.push()
+        let bar = PickToolbar(overlay: self)
+        toolbar = bar
+        bar.show(on: NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)
         monitors.append(NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
             self?.optionChanged(e.modifierFlags.contains(.option)); return e
         } as Any)
@@ -103,6 +114,8 @@ final class Overlay {
         for m in monitors { NSEvent.removeMonitor(m) }
         monitors = []
         NSCursor.pop()
+        toolbar?.close()
+        toolbar = nil
         for w in windows { w.orderOut(nil) }
         windows = []
         if Overlay.current === self { Overlay.current = nil }
@@ -123,7 +136,8 @@ final class Overlay {
         }
         lastQuery = now
         hoverWindow = Inspector.window(at: p)
-        if optionDown || !Inspector.trusted {
+        toolbar?.follow(NSEvent.mouseLocation)
+        if optionDown || windowMode || !Inspector.trusted {
             stack = []
             highlight = hoverWindow?.frame
             label = hoverWindow.map { "window · \($0.app)" } ?? ""
@@ -184,7 +198,7 @@ final class Overlay {
             return
         }
         dragRect = nil
-        if let el = stack.last, let w = hoverWindow {
+        if !windowMode, let el = stack.last, let w = hoverWindow {
             finish(PickResult(picked: Inspector.pick(el, window: w), kind: .element, window: w, ask: ask))
         } else if let w = hoverWindow ?? Inspector.window(at: p) {
             finish(PickResult(picked: Inspector.pickWindow(w), kind: .window, window: w, ask: ask))
@@ -212,7 +226,7 @@ final class Overlay {
         case 126: walk(up: true)                   // ↑
         case 125: walk(up: false)                  // ↓
         case 48:                                   // tab
-            if case .comment = purpose { ask.toggle(); redraw() }
+            if case .comment = purpose { setAsk(!ask) }
         case 36, 76:                               // return: pick what's highlighted
             mouseUp(at: Geometry.quartz(NSEvent.mouseLocation))
         default:
@@ -222,6 +236,19 @@ final class Overlay {
             default: break
             }
         }
+    }
+
+    func toggleWindowMode() {
+        windowMode.toggle()
+        toolbar?.refresh()
+        hover(at: Geometry.quartz(NSEvent.mouseLocation))
+    }
+
+    func setAsk(_ value: Bool) {
+        ask = value
+        cursor.set()
+        toolbar?.refresh()
+        redraw()
     }
 
     var hint: String {
@@ -252,7 +279,7 @@ final class OverlayView: NSView {
         tracking = t
     }
 
-    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func cursorUpdate(with event: NSEvent) { (overlay?.cursor ?? .crosshair).set() }
 
     private func global(_ e: NSEvent) -> CGPoint {
         Geometry.quartz(window?.convertPoint(toScreen: e.locationInWindow) ?? NSEvent.mouseLocation)
@@ -299,10 +326,6 @@ final class OverlayView: NSView {
             if !text.isEmpty { drawChip(text, near: h) }
         }
 
-        // the hint bar on the screen with the mouse
-        if let window, window.frame.contains(NSEvent.mouseLocation) {
-            drawHint(o.hint)
-        }
     }
 
     private func drawChip(_ text: String, near r: NSRect) {
@@ -317,20 +340,198 @@ final class OverlayView: NSView {
         NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
         s.draw(at: NSPoint(x: box.minX + 8, y: box.minY + (24 - size.height) / 2))
     }
-
-    private func drawHint(_ text: String) {
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor(white: 0.95, alpha: 1)]
-        let s = NSAttributedString(string: text, attributes: attrs)
-        let size = s.size()
-        let box = NSRect(x: bounds.midX - size.width / 2 - 18, y: 28, width: size.width + 36, height: 40)
-        NSColor(calibratedRed: 0.09, green: 0.094, blue: 0.10, alpha: 0.95).setFill()
-        NSBezierPath(roundedRect: box, xRadius: 20, yRadius: 20).fill()
-        s.draw(at: NSPoint(x: box.minX + 18, y: box.minY + (40 - size.height) / 2))
-    }
 }
 
 enum Theme {
     static let accent = NSColor(srgbRed: 0xC2 / 255.0, green: 0x41 / 255.0, blue: 0x0C / 255.0, alpha: 1)
     static let green = NSColor(srgbRed: 0x3F / 255.0, green: 0xB9 / 255.0, blue: 0x50 / 255.0, alpha: 1)
     static let ink = NSColor(srgbRed: 0x17 / 255.0, green: 0x18 / 255.0, blue: 0x1A / 255.0, alpha: 1)
+}
+
+// MARK: the cursor
+
+enum BubbleCursor {
+    private static var cache: [Bool: NSCursor] = [:]
+
+    /// An orange speech bubble; the tip of its tail is the point you click.
+    static func get(ask: Bool) -> NSCursor {
+        if let c = cache[ask] { return c }
+        let size = NSSize(width: 30, height: 30)
+        let image = NSImage(size: size, flipped: false) { _ in
+            let body = NSBezierPath(roundedRect: NSRect(x: 6, y: 9, width: 22, height: 18), xRadius: 9, yRadius: 9)
+            let tail = NSBezierPath()
+            tail.move(to: NSPoint(x: 2, y: 2))          // the hotspot
+            tail.line(to: NSPoint(x: 14, y: 10))
+            tail.line(to: NSPoint(x: 8, y: 15))
+            tail.close()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+            shadow.shadowBlurRadius = 2
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            NSGraphicsContext.saveGraphicsState()
+            shadow.set()
+            NSColor.white.setStroke()
+            for p in [body, tail] { p.lineWidth = 3; p.lineJoinStyle = .round; p.stroke() }
+            NSGraphicsContext.restoreGraphicsState()
+            Theme.accent.setFill()
+            body.fill()
+            tail.fill()
+            NSColor.white.setFill()
+            if ask {
+                let q = NSAttributedString(string: "?", attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .heavy), .foregroundColor: NSColor.white])
+                let qs = q.size()
+                q.draw(at: NSPoint(x: 17 - qs.width / 2, y: 18 - qs.height / 2))
+            } else {
+                for i in 0..<3 {
+                    NSBezierPath(ovalIn: NSRect(x: 11.5 + CGFloat(i) * 4.5, y: 16.5, width: 3, height: 3)).fill()
+                }
+            }
+            return true
+        }
+        let c = NSCursor(image: image, hotSpot: NSPoint(x: 2, y: 28))   // top-left origin
+        cache[ask] = c
+        return c
+    }
+}
+
+// MARK: the toolbar
+
+/// The bar at the bottom of the screen while picking: what you're doing, Edit | Ask,
+/// the other ways to pick, and a way out. It floats above the dimmed screen and
+/// never takes the keyboard from the picker.
+final class PickToolbar {
+    fileprivate final class Panel: NSPanel {
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+    }
+
+    private weak var overlay: Overlay?
+    fileprivate let panel: Panel
+    private var modeSwitch: ModeSwitch?
+    private var windowButton: Pill?
+    private let title = label("", size: 13, weight: .semibold)
+    private let icon = symbol("bubble.left.fill", size: 13, weight: .semibold, color: Theme.accent)
+    private var screen: NSScreen?
+
+    init(overlay: Overlay) {
+        self.overlay = overlay
+        panel = Panel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 48), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.hidesOnDeactivate = false
+
+        var views: [NSView] = [icon, title]
+        if case .comment = overlay.purpose {
+            let m = ModeSwitch(["Edit", "Ask"])
+            m.onChange = { [weak overlay] i in overlay?.setAsk(i == 1) }
+            m.toolTip = "⇥ switches"
+            modeSwitch = m
+            views.append(m)
+        }
+        views.append(PickToolbar.divider())
+        views.append(label("Click or drag", size: 12.5, color: Theme.text2))
+        views.append(PickToolbar.key("↑↓", "parent / child"))
+        views.append(PickToolbar.divider())
+        let w = Pill("Window", style: .plain, shortcut: "W", size: .small) { [weak overlay] in overlay?.toggleWindowMode() }
+        w.toolTip = "Pick a whole window: click this, then the window (or press W over it)"
+        windowButton = w
+        views.append(w)
+        views.append(Pill("Screen", style: .plain, shortcut: "F", size: .small) { [weak overlay] in overlay?.pickScreen() })
+        views.append(Pill("Esc", style: .secondary, size: .small) { [weak overlay] in overlay?.finish(nil) })
+
+        let row = NSStackView(views: views)
+        row.spacing = 10
+        row.setCustomSpacing(6, after: icon)
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 8)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let bar = Box(fill: Theme.dynamic(0x17181A, 0x17181A), stroke: Theme.dynamic(0x2E3138, 0x2E3138), radius: 24)
+        bar.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+            row.topAnchor.constraint(equalTo: bar.topAnchor),
+            row.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 48),
+        ])
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.contentView = bar
+        refresh()
+    }
+
+    private static func divider() -> NSView {
+        let d = Box(fill: Theme.dynamic(0x33363D, 0x33363D))
+        d.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([d.widthAnchor.constraint(equalToConstant: 1), d.heightAnchor.constraint(equalToConstant: 20)])
+        return d
+    }
+
+    private static func key(_ keys: String, _ text: String) -> NSView {
+        let s = NSStackView(views: [label(keys, size: 12, color: Theme.text, mono: true), label(text, size: 12.5, color: Theme.text2)])
+        s.spacing = 5
+        return s
+    }
+
+    func refresh() {
+        guard let o = overlay else { return }
+        if case .comment = o.purpose { title.stringValue = o.ask ? "Ask" : "Comment" } else { title.stringValue = o.purpose.verb }
+        windowButton?.isOn = o.windowMode
+        let name: String
+        switch o.purpose {
+        case .comment: name = o.ask ? "questionmark.bubble.fill" : "bubble.left.fill"
+        case .screenshot: name = "camera.fill"
+        case .record: name = "record.circle"
+        }
+        icon.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        modeSwitch?.selected = o.ask ? 1 : 0
+        if let screen { place(on: screen) }
+    }
+
+    func show(on screen: NSScreen?) {
+        guard let screen else { return }
+        place(on: screen)
+        panel.orderFrontRegardless()
+    }
+
+    /// Keep it on the screen the mouse is on.
+    func follow(_ mouse: NSPoint) {
+        guard let s = NSScreen.screens.first(where: { $0.frame.contains(mouse) }), s != screen else { return }
+        place(on: s)
+    }
+
+    private func place(on s: NSScreen) {
+        screen = s
+        guard let content = panel.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        let size = content.fittingSize
+        let vis = s.visibleFrame
+        panel.setFrame(NSRect(x: vis.midX - size.width / 2, y: vis.minY + 24, width: size.width, height: 48), display: true)
+    }
+
+    func close() { panel.orderOut(nil) }
+}
+
+extension PickToolbar {
+    static func renderPreviews(to folder: String) {
+        for (name, purpose, ask) in [("comment", PickPurpose.comment(ask: false), false), ("ask", .comment(ask: true), true), ("screenshot", .screenshot, false)] {
+            let o = Overlay(purpose: purpose) { _ in }
+            o.ask = ask
+            let bar = PickToolbar(overlay: o)
+            if let v = bar.panel.contentView {
+                renderPNG(v, appearance: NSAppearance(named: .darkAqua), to: URL(fileURLWithPath: folder).appendingPathComponent("toolbar-\(name).png"))
+            }
+        }
+        for ask in [false, true] {
+            let img = BubbleCursor.get(ask: ask).image
+            let v = NSImageView(image: img)
+            v.frame = NSRect(x: 0, y: 0, width: 120, height: 120)
+            v.imageScaling = .scaleProportionallyUpOrDown
+            if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("cursor-\(ask ? "ask" : "comment").png"))
+            }
+        }
+    }
 }

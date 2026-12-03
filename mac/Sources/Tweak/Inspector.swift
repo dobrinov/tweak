@@ -54,6 +54,9 @@ enum Inspector {
                   let id = info[kCGWindowNumber as String] as? CGWindowID else { return nil }
             let frame = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
             guard frame.width > 40, frame.height > 40 else { return nil }
+            let owner = info[kCGWindowOwnerName as String] as? String ?? ""
+            // macOS's permission prompts aren't something to comment on.
+            if ["universalAccessAuthWarn", "UserNotificationCenter"].contains(owner) { return nil }
             return ScreenWindow(id: id, pid: pid, frame: frame,
                                 app: info[kCGWindowOwnerName as String] as? String ?? "",
                                 title: info[kCGWindowName as String] as? String ?? "")
@@ -248,7 +251,7 @@ enum Inspector {
             if !t.isEmpty { details += "\ntext near the middle: \(t)" }
         }
         return Picked(element: nil, frame: w.frame, app: w.app, bundleId: bundle, window: w.title, url: url,
-                      label: "window · \(w.app)", details: details, selector: nil, isArea: true)
+                      label: w.title.isEmpty ? "\(w.app) window" : w.title, details: details, selector: nil, isArea: true)
     }
 }
 

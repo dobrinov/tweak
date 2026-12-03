@@ -14,6 +14,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var recordingSince: Date?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let dir = ProcessInfo.processInfo.environment["TWEAK_PREVIEW"] {
+            Composer.renderPreviews(to: dir)
+            PickToolbar.renderPreviews(to: dir)
+            exit(0)
+        }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = Self.pinImage()
         statusItem.button?.imagePosition = .imageLeading
@@ -286,22 +291,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: permissions and first run
 
+    /// macOS's own prompt is shown once ever; after that only our card, which never covers
+    /// what you are about to point at. If the switch is already on in Settings, the entry is
+    /// for an older build of Tweak (macOS ties it to the signature), so say how to fix that.
     private func needAccessibility() {
-        Inspector.promptForAccess()
-        Card.show(title: "Allow Accessibility to point at things",
-                  subtitle: "Turn Tweak on in System Settings › Privacy & Security › Accessibility. Until then you can still pick an area or a window.",
+        askOnce("askedAccessibility") { Inspector.promptForAccess() }
+        Card.show(title: "Tweak needs Accessibility to see what you point at",
+                  subtitle: "Turn Tweak on in Privacy & Security › Accessibility. Already on? That's an older build: select it, remove it with −, and turn the new one on. You can still pick an area or a window meanwhile.",
                   buttons: [.init(title: "Open Settings", primary: true) {
                       NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-                  }], seconds: 12)
+                  }], seconds: 14)
     }
 
     private func needScreenRecording() {
-        Capture.requestAccess()
-        Card.show(title: "Allow Screen Recording",
-                  subtitle: "Turn Tweak on in System Settings › Privacy & Security › Screen & System Audio Recording, then try again.",
+        askOnce("askedScreenRecording") { Capture.requestAccess() }
+        Card.show(title: "Tweak needs Screen Recording for pictures",
+                  subtitle: "Turn Tweak on in Privacy & Security › Screen & System Audio Recording, then try again. Already on? Remove the old entry with − and turn the new one on.",
                   buttons: [.init(title: "Open Settings", primary: true) {
                       NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
                   }], seconds: 15)
+    }
+
+    private func askOnce(_ key: String, _ prompt: () -> Void) {
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        prompt()
     }
 
     private func welcome() {
@@ -481,35 +495,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.image = Self.pinImage(dot: working)
     }
 
-    /// The comment pin from the logo, as a template so it follows the menu bar's colour.
+    /// The app logo (green comment pin on the dark tile), in colour like the app icon.
+    /// With `dot`, a small badge in the corner says Claude is working.
     static func pinImage(dot: Bool = false) -> NSImage {
         let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
-            let p = NSBezierPath()
-            // M32 15a17 17 0 0 1 0 34H19.5a4.5 4.5 0 0 1-4.5-4.5V32a17 17 0 0 1 17-17z  (64-unit logo, scaled)
-            let s: CGFloat = 18.0 / 40.0, o: CGFloat = -12
-            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: (x + o) * s, y: (y + o) * s) }
-            p.move(to: pt(32, 13))
-            p.appendArc(withCenter: pt(32, 32), radius: 19 * s, startAngle: -90, endAngle: 90, clockwise: false)
-            p.line(to: pt(18, 51))
-            p.appendArc(withCenter: pt(18, 46), radius: 5 * s, startAngle: 90, endAngle: 180, clockwise: false)
-            p.line(to: pt(13, 32))
-            p.appendArc(withCenter: pt(32, 32), radius: 19 * s, startAngle: 180, endAngle: 270, clockwise: false)
-            p.close()
-            NSColor.black.setFill()
-            p.fill()
+            let ctx = NSGraphicsContext.current!.cgContext
+            ctx.saveGState()
+            ctx.translateBy(x: 1, y: 1); ctx.scaleBy(x: 0.25, y: 0.25)      // 64-unit logo into 16pt
+            ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 64, height: 64), cornerWidth: 15, cornerHeight: 15, transform: nil))
+            ctx.setFillColor(CGColor(srgbRed: 0x10/255, green: 0x14/255, blue: 0x1d/255, alpha: 1)); ctx.fillPath()
+            // M32 15a17 17 0 0 1 0 34H19.5a4.5 4.5 0 0 1-4.5-4.5V32a17 17 0 0 1 17-17z, a touch larger so it reads at 16pt
+            ctx.translateBy(x: 32, y: 32); ctx.scaleBy(x: 1.18, y: 1.18); ctx.translateBy(x: -32, y: -32)
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: 32, y: 15))
+            p.addArc(center: CGPoint(x: 32, y: 32), radius: 17, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: false)
+            p.addLine(to: CGPoint(x: 19.5, y: 49))
+            p.addArc(center: CGPoint(x: 19.5, y: 44.5), radius: 4.5, startAngle: .pi / 2, endAngle: .pi, clockwise: false)
+            p.addLine(to: CGPoint(x: 15, y: 32))
+            p.addArc(center: CGPoint(x: 32, y: 32), radius: 17, startAngle: .pi, endAngle: 1.5 * .pi, clockwise: false)
+            p.closeSubpath()
+            ctx.addPath(p); ctx.setFillColor(CGColor(srgbRed: 0x3f/255, green: 0xb9/255, blue: 0x50/255, alpha: 1)); ctx.fillPath()
+            ctx.restoreGState()
             if dot {
-                NSColor.black.setStroke()
-                NSColor.clear.setFill()
-                let ring = NSBezierPath(ovalIn: NSRect(x: 12, y: 0, width: 6, height: 6))
                 NSGraphicsContext.current?.compositingOperation = .clear
                 NSBezierPath(ovalIn: NSRect(x: 11, y: -1, width: 8, height: 8)).fill()
                 NSGraphicsContext.current?.compositingOperation = .sourceOver
-                NSColor.black.setFill()
-                ring.fill()
+                NSColor.systemOrange.setFill()
+                NSBezierPath(ovalIn: NSRect(x: 12, y: 0, width: 6, height: 6)).fill()
             }
             return true
         }
-        img.isTemplate = true
+        img.isTemplate = false
         return img
     }
 

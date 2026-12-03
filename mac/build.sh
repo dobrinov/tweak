@@ -8,7 +8,12 @@ ROOT="$(cd .. && pwd)"
 APP="build/Tweak.app"
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 
-swift build -c release --arch arm64 --arch x86_64 2>&1 | grep -vE "^\[" || true
+# Stop here if it doesn't compile, rather than packaging the previous binary.
+if ! swift build -c release --arch arm64 --arch x86_64 > .build/last.log 2>&1; then
+  grep -E "error:" .build/last.log | grep -v "Command line" | head -20 >&2
+  echo "Build failed (full log: mac/.build/last.log)" >&2
+  exit 1
+fi
 BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Tweak"
 
 rm -rf "$APP"
@@ -50,11 +55,15 @@ PLIST
 
 # Sign with a stable identity when there is one: macOS ties the Accessibility and
 # Screen Recording permissions to it, so they survive rebuilds. TWEAK_SIGN overrides.
-IDENTITY="${TWEAK_SIGN:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')}"
-# The first time, macOS asks to let codesign use the key: click Always Allow. If nobody
-# answers within a minute, sign ad hoc (works, but the permissions must be granted again).
+# Always the same key, so macOS keeps Tweak's permissions: Apple Development first.
+ids="$(security find-identity -v -p codesigning 2>/dev/null)"
+IDENTITY="${TWEAK_SIGN:-$(awk -F'"' '/Apple Development/ {print $2; exit}' <<<"$ids")}"
+IDENTITY="${IDENTITY:-$(awk -F'"' '/Developer ID Application/ {print $2; exit}' <<<"$ids")}"
+# macOS asks to let codesign use the key: click Allow (or Always Allow to stop the
+# prompts). If nobody answers within two minutes, sign ad hoc (works, but the
+# permissions must be granted again).
 sign() { perl -e 'alarm shift; exec @ARGV' "$1" codesign --force --deep --sign "$2" "$APP" >/dev/null 2>&1; }
-if [[ -n "$IDENTITY" ]] && sign 60 "$IDENTITY"; then
+if [[ -n "$IDENTITY" ]] && { echo "Signing with $IDENTITY: answer the keychain prompt (Allow)…"; sign 120 "$IDENTITY"; }; then
   echo "Built $APP (signed: $IDENTITY)"
 else
   sign 30 - && echo "Built $APP (signed ad hoc: grant Accessibility and Screen Recording again after each build)"
@@ -62,9 +71,12 @@ fi
 
 if [[ "${1:-}" == "--install" ]]; then
   pkill -x Tweak 2>/dev/null && sleep 0.5 || true
-  mkdir -p "$HOME/Applications"
-  rm -rf "$HOME/Applications/Tweak.app"
-  cp -R "$APP" "$HOME/Applications/Tweak.app"
-  open "$HOME/Applications/Tweak.app"
-  echo "Installed to ~/Applications/Tweak.app and started it"
+  # /Applications if we can write there, else ~/Applications.
+  DEST=/Applications
+  [[ -w "$DEST" ]] || { DEST="$HOME/Applications"; mkdir -p "$DEST"; }
+  [[ -w "$DEST" ]] || { echo "Can't write to /Applications or ~/Applications" >&2; exit 1; }
+  rm -rf "$DEST/Tweak.app"
+  cp -R "$APP" "$DEST/Tweak.app"
+  open "$DEST/Tweak.app"
+  echo "Installed to $DEST/Tweak.app and started it"
 fi

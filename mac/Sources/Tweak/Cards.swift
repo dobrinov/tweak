@@ -28,13 +28,8 @@ final class Card: NSObject {
 
     private init(title: String, subtitle: String?, image: NSImage?, tint: NSColor?, buttons: [Button], onClick: (() -> Void)?) {
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 100),
-                        styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView], backing: .buffered, defer: false)
+                        styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
         super.init()
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.standardWindowButton(.closeButton)?.isHidden = true
-        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        panel.standardWindowButton(.zoomButton)?.isHidden = true
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
@@ -59,14 +54,14 @@ final class Card: NSObject {
         }
         let t = NSTextField(wrappingLabelWithString: title)
         t.font = .systemFont(ofSize: 13, weight: .semibold)
-        if let tint { t.textColor = tint }
+        t.textColor = tint ?? Theme.text
         t.preferredMaxLayoutWidth = 296
         t.maximumNumberOfLines = 3
         views.append(t)
         if let subtitle, !subtitle.isEmpty {
             let s = NSTextField(wrappingLabelWithString: subtitle)
             s.font = .systemFont(ofSize: 12)
-            s.textColor = .secondaryLabelColor
+            s.textColor = Theme.text2
             s.preferredMaxLayoutWidth = 296
             s.maximumNumberOfLines = 4
             s.lineBreakMode = .byTruncatingTail
@@ -74,15 +69,12 @@ final class Card: NSObject {
         }
         var row: [NSView] = []
         for b in buttons {
-            let btn = ActionButton(title: b.title) { [weak self] in
+            row.append(Pill(b.title, style: b.primary ? .primary : .secondary, size: .small) { [weak self] in
                 b.action()
                 self?.close()
-            }
-            if b.primary { btn.bezelColor = Theme.accent; btn.keyEquivalent = "" }
-            row.append(btn)
+            })
         }
-        let closeBtn = ActionButton(title: "×") { [weak self] in self?.close() }
-        closeBtn.isBordered = false
+        let closeBtn = Pill("", style: .plain, symbol: "xmark", size: .small) { [weak self] in self?.close() }
         closeBtn.setAccessibilityLabel("Dismiss")
         row.append(NSView())
         row.append(closeBtn)
@@ -94,7 +86,7 @@ final class Card: NSObject {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 12, bottom: 12, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let content = HoverView { [weak self] inside in
             self?.hovering = inside
@@ -108,8 +100,17 @@ final class Card: NSObject {
             content.widthAnchor.constraint(equalToConstant: 320),
             buttonRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24),
         ])
-        panel.contentView = content
-        panel.setContentSize(content.fittingSize)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let sheet = Sheet()
+        sheet.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: sheet.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
+            content.topAnchor.constraint(equalTo: sheet.topAnchor),
+            content.bottomAnchor.constraint(equalTo: sheet.bottomAnchor),
+        ])
+        Sheet.dress(panel, with: sheet)
+        panel.setContentSize(sheet.fittingSize)
         if let onClick { content.onClick = { [weak self] in onClick(); self?.close() } }
     }
 
