@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Try Tweak: a live demo in your browser</title>
+  <meta name="description" content="A Chrome extension for Claude Code. Point at any part of your running app, ask which component renders it and how it works, or hand the agent a task.">
+  <meta name="theme-color" content="#F7F7F5">
+  <meta name="google-site-verification" content="Wi8eqaMj7oIe7E9DZC1GjgWrRWVigPhDVsJ2K_J0gfE" />
+  <link rel="canonical" href="https://dobrinov.github.io/tweak/demo/">
+  <link rel="icon" href="../favicon.png" type="image/png" sizes="48x48">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="https://dobrinov.github.io/tools/tweak/apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Tweak">
+  <meta property="og:url" content="https://dobrinov.github.io/tweak/demo/">
+  <meta property="og:title" content="Tweak — your coding agent, directly in the browser">
+  <meta property="og:description" content="Point at any part of your running app. Ask which component renders it and how it works, or hand Claude Code a task. It finds the code, makes the change, and your page reloads.">
+  <meta property="og:image" content="https://dobrinov.github.io/tools/tweak/og.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The Tweak logo: a green comment pin on a dark tile">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Tweak — your coding agent, directly in the browser">
+  <meta name="twitter:description" content="Point at any part of your running app. Ask which component renders it and how it works, or hand Claude Code a task.">
+  <meta name="twitter:image" content="https://dobrinov.github.io/tools/tweak/og.png">
+  <meta name="twitter:image:alt" content="The Tweak logo: a green comment pin on a dark tile">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../site.css">
+  <link rel="stylesheet" href="../demo.css">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://stats.aparatnata.com/js/pa-Il5YZKAVtvjfIissqaYtJ.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+</head>
+<body>
+  <!-- Tweak's live demo, on its own page: the landing page moved to https://dobrinov.github.io/tools/tweak/ -->
+  <header class="nav">
+    <div class="wrap nav-row">
+      <a class="brand" href="https://dobrinov.github.io/tools/tweak/"><span class="logo" aria-hidden="true"></span>Tweak</a>
+      <span class="flex"></span>
+      <a class="btn accent small" href="https://dobrinov.github.io/tools/tweak/#install">Install</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero wrap">
+      <span class="pill">Live demo</span>
+      <h1>Try Tweak, right here.</h1>
+      <p class="lead">A made-up shop with Tweak running on it. Point at anything, ask about it, or hand it a task: the demo answers the way Claude Code would, without touching any code.</p>
+    </section>
+
+    <section id="demo" class="demo-section wrap" aria-label="Live demo">
+      <div id="demo-mount"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-row">
+      <span class="brand small"><span class="logo" aria-hidden="true"></span>Tweak</span>
+      <span>Works with Claude Code.</span>
+      <span class="flex"></span>
+      <a href="https://dobrinov.github.io/tools/tweak/">About Tweak</a>
+      <a href="https://github.com/dobrinov/tweak">GitHub</a>
+      <a href="https://dobrinov.github.io/tools/">More tools</a>
+    </div>
+  </footer>
+
+  <script type="module">
+    import { mountDemo } from "../demo.js";
+    mountDemo(document.getElementById("demo-mount"), { autoplay: true });
+  </script>
+</body>
+</html>
