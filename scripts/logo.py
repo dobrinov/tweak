@@ -74,4 +74,3 @@ if __name__ == "__main__":
         render((s, s), f"extension/icons/{s}.png")
     render((48, 48), "site/favicon.png")
     render((180, 180), "site/apple-touch-icon.png")
-    render((1200, 630), "site/og.png", logo=260, background=(0xF7, 0xF7, 0xF5), ss=2)
