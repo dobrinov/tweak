@@ -73,4 +73,3 @@ if __name__ == "__main__":
     for s in (16, 32, 48, 128):
         render((s, s), f"extension/icons/{s}.png")
     render((48, 48), "site/favicon.png")
-    render((180, 180), "site/apple-touch-icon.png")
