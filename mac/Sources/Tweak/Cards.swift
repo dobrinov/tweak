@@ -204,7 +204,7 @@ final class CommentWindow: NSObject, NSWindowDelegate {
     private init(_ c: Comment, onFollowUp: @escaping (Comment, String) -> Void) {
         id = c.id
         self.onFollowUp = onFollowUp
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 460), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 520), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init()
         window.title = c.ask ? "Answer" : "Comment"
         window.isReleasedWhenClosed = false
@@ -218,21 +218,16 @@ final class CommentWindow: NSObject, NSWindowDelegate {
         meta.textColor = .secondaryLabelColor
         meta.lineBreakMode = .byTruncatingTail
 
-        let body = NSTextView()
+        // TextKit 1: code blocks are drawn as text tables, which TextKit 2 doesn't do.
+        let body = NSTextView(usingTextLayoutManager: false)
         body.isEditable = false
+        body.isSelectable = true
         body.drawsBackground = false
         body.textContainerInset = NSSize(width: 4, height: 8)
+        body.linkTextAttributes = [.foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
         var text = c.answer ?? c.summary ?? c.progress ?? ""
-        if let files = c.files, !files.isEmpty { text += "\n\nChanged: " + files.joined(separator: ", ") }
-        if let md = try? NSAttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-            let m = NSMutableAttributedString(attributedString: md)
-            m.addAttribute(.font, value: NSFont.systemFont(ofSize: 13), range: NSRange(location: 0, length: m.length))
-            m.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: 0, length: m.length))
-            body.textStorage?.setAttributedString(m)
-        } else {
-            body.string = text
-            body.font = .systemFont(ofSize: 13)
-        }
+        if let files = c.files, !files.isEmpty { text += "\n\n**Changed**\n" + files.map { "- `\($0)`" }.joined(separator: "\n") }
+        body.textStorage?.setAttributedString(Markdown.render(text))
         let scroll = NSScrollView()
         scroll.documentView = body
         scroll.hasVerticalScroller = true
