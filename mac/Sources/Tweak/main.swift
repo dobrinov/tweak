@@ -123,12 +123,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: demo
 
-    /// Start recording a demo, or finish the one that's recording.
+    /// ⌥⇧D: pick the app to record; again (or Record) starts it; again finishes it.
     private func demo() {
         if let d = DemoRecorder.current { finishDemo(d); return }
+        if let setup = DemoSetup.current { startDemo(setup.targets); return }
         guard Inspector.trusted else { needAccessibility(); return }
         guard Capture.hasAccess else { needScreenRecording(); return }
-        let d = DemoRecorder(bridge: bridge)
+        pickDemoApp { [weak self] target in
+            guard let self, let target else { return }
+            let setup = DemoSetup(first: target)
+            DemoSetup.current = setup
+            setup.onRecord = { [weak self] targets in self?.startDemo(targets) }
+            setup.onCancel = { DemoSetup.current?.close() }
+            setup.onAddApp = { [weak self, weak setup] in
+                setup?.hide()
+                self?.pickDemoApp { t in
+                    if let t { setup?.add(t) } else { setup?.show() }
+                }
+            }
+        }
+    }
+
+    /// Click the app a demo records (a browser records its page, a simulator its phone).
+    private func pickDemoApp(_ done: @escaping (DemoTarget?) -> Void) {
+        Overlay.start(.demo) { result in
+            guard let w = result?.window else { return done(nil) }
+            done(DemoTarget(window: w))
+        }
+    }
+
+    private func startDemo(_ targets: [DemoTarget]) {
+        DemoSetup.current?.close()
+        guard !targets.isEmpty else { return }
+        let d = DemoRecorder(bridge: bridge, targets: targets)
         d.onChange = { [weak self] in self?.updateIcon() }
         d.onFinishRequest = { [weak self, weak d] in if let d { self?.finishDemo(d) } }
         d.onDiscardRequest = { [weak self, weak d] in
@@ -462,7 +489,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (a, icon) in actions {
             let title = switch a {
             case .record: Recorder.current == nil ? "Record GIF" : "Stop recording"
-            case .demo: DemoRecorder.current == nil ? "Record a demo" : "Finish the demo (\(DemoRecorder.current!.count) steps)"
+            case .demo: DemoRecorder.current.map { "Finish the demo (\($0.count) steps)" } ?? (DemoSetup.current == nil ? "Record a demo" : "Start recording the demo")
             default: a.title
             }
             let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: "")

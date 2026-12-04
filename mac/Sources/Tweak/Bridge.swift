@@ -68,6 +68,7 @@ final class Bridge: NSObject {
     private func handle(_ msg: [String: Any]) {
         let type = msg["type"] as? String ?? ""
         if type == "ping" { send(["type": "pong"]); return }
+        if type == "hello", replaceIfStale(msg) { return }
         if type == "hello", let v = msg["version"] as? String, v.compare(Self.minVersion, options: .numeric) == .orderedAscending {
             onEvent?(["type": "bridgeError", "message": "An older Tweak bridge (\(v)) is running on port \(Self.port), probably `npm run bridge` in a terminal. Stop it and Tweak starts its own."])
         }
@@ -76,6 +77,23 @@ final class Bridge: NSObject {
             return
         }
         onEvent?(msg)
+    }
+
+    /// A bridge running from this app's own bundle that started before the bundle's files
+    /// were last written is left over from an older build: stop it and start ours.
+    private func replaceIfStale(_ hello: [String: Any]) -> Bool {
+        guard !startedProcess, let pid = hello["pid"] as? Int32 ?? (hello["pid"] as? Int).map(Int32.init),
+              let dir = hello["dir"] as? String, let started = hello["started"] as? Double,
+              let ours = Bundle.main.resourceURL?.appendingPathComponent("bridge").path,
+              URL(fileURLWithPath: dir).standardizedFileURL.path == URL(fileURLWithPath: ours).standardizedFileURL.path else { return false }
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: ours)) ?? []
+        let newest = files.compactMap { (try? FileManager.default.attributesOfItem(atPath: ours + "/" + $0))?[.modificationDate] as? Date }.max()
+        guard let newest, newest.timeIntervalSince1970 * 1000 > started else { return false }
+        NSLog("Tweak: stopping a bridge from an older build (pid \(pid))")
+        kill(pid, SIGTERM)
+        task?.cancel()
+        connected = false
+        return true
     }
 
     func send(_ msg: [String: Any], reply: (([String: Any]) -> Void)? = nil) {
@@ -116,6 +134,7 @@ final class Bridge: NSObject {
         p.arguments = [bridgeDir.appendingPathComponent("cli.js").path, "connect"]
         var environment = env
         environment["TWEAK_WATCH"] = "0"
+        environment["TWEAK_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         p.environment = environment
         p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         let log = Paths.logs.appendingPathComponent("bridge.log")

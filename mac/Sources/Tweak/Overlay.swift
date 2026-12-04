@@ -4,12 +4,14 @@ enum PickPurpose {
     case comment(ask: Bool)
     case screenshot
     case record
+    case demo      // pick the app a demo records
 
     var verb: String {
         switch self {
         case .comment(let ask): return ask ? "Ask" : "Comment"
         case .screenshot: return "Screenshot"
         case .record: return "Record"
+        case .demo: return "Record a demo"
         }
     }
 }
@@ -80,6 +82,7 @@ final class Overlay {
     init(purpose: PickPurpose, completion: @escaping (PickResult?) -> Void) {
         self.purpose = purpose
         if case .comment(let a) = purpose { ask = a } else { ask = false }
+        if case .demo = purpose { windowMode = true }
         self.completion = completion
     }
 
@@ -141,7 +144,11 @@ final class Overlay {
         lastQuery = now
         hoverWindow = Inspector.window(at: p)
         toolbar?.follow(NSEvent.mouseLocation)
-        if optionDown || windowMode || !Inspector.trusted {
+        if case .demo = purpose {
+            stack = []
+            highlight = hoverWindow.map { DemoTarget.captureRect(of: $0) }
+            label = hoverWindow.map { "\($0.app) · \(DemoTarget.kindName(of: $0))" } ?? ""
+        } else if optionDown || windowMode || !Inspector.trusted {
             stack = []
             highlight = hoverWindow?.frame
             label = hoverWindow.map { "window · \($0.app)" } ?? ""
@@ -208,6 +215,13 @@ final class Overlay {
 
     func mouseUp(at p: CGPoint) {
         defer { dragStart = nil }
+        if case .demo = purpose {
+            dragRect = nil
+            if let w = hoverWindow ?? Inspector.window(at: p) {
+                finish(PickResult(picked: Inspector.pickWindow(w), kind: .window, window: w, ask: false))
+            }
+            return
+        }
         if let r = dragRect, r.width >= 8, r.height >= 8 {
             dragRect = nil
             let picked = Inspector.pickArea(r)
@@ -467,6 +481,11 @@ final class PickToolbar {
             modeSwitch = m
             views.append(m)
         }
+        if case .demo = overlay.purpose {
+            views.append(PickToolbar.divider())
+            views.append(label("Click the app to record: a browser records its page, a simulator its phone", size: 12.5, color: Theme.text2))
+            views.append(Pill("Esc", style: .secondary, size: .small) { [weak overlay] in overlay?.finish(nil) })
+        } else {
         views.append(PickToolbar.divider())
         views.append(label("Click or drag", size: 12.5, color: Theme.text2))
         views.append(PickToolbar.key("↑↓ / scroll", "parent / child"))
@@ -477,6 +496,7 @@ final class PickToolbar {
         views.append(w)
         views.append(Pill("Screen", style: .plain, shortcut: "F", size: .small) { [weak overlay] in overlay?.pickScreen() })
         views.append(Pill("Esc", style: .secondary, size: .small) { [weak overlay] in overlay?.finish(nil) })
+        }
 
         let row = NSStackView(views: views)
         row.spacing = 10
@@ -521,6 +541,7 @@ final class PickToolbar {
         case .comment: name = o.ask ? "questionmark.bubble.fill" : "bubble.left.fill"
         case .screenshot: name = "camera.fill"
         case .record: name = "record.circle"
+        case .demo: name = "play.rectangle"
         }
         icon.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
         modeSwitch?.selected = o.ask ? 1 : 0

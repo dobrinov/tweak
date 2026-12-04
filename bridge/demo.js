@@ -42,7 +42,11 @@ export function describeStep(s) {
   const lines = [head];
   switch (s.kind) {
     case "click":
-      lines.push(`Clicked ${s.element?.label || "something"}${s.point ? ` at (${Math.round(s.point.x)}, ${Math.round(s.point.y)}) in the window` : ""}${s.element?.frame ? `; the element is ${fmtRect(s.element.frame)}` : ""}.`);
+      if (s.device === "web" && s.point && s.point.y < 0) {
+        lines.push(`Clicked ${s.element?.label || "something"} in the browser's tabs or toolbar, above the page (a tab switch or the address bar).`);
+        break;
+      }
+      lines.push(`Clicked ${s.element?.label || "something"}${s.point ? ` at (${Math.round(s.point.x)}, ${Math.round(s.point.y)}) in the recorded area` : ""}${s.element?.frame ? `; the element is ${fmtRect(s.element.frame)}` : ""}.`);
       break;
     case "type":
       lines.push(`Typed ${s.secure ? "a password (show it as dots)" : `“${s.text}”`} into ${s.element?.label || "the focused field"}.`);
@@ -65,7 +69,8 @@ export function describeStep(s) {
     default:
       lines.push(s.kind || "Step");
   }
-  if (s.windowSize) lines.push(`Window: ${Math.round(s.windowSize.w)}×${Math.round(s.windowSize.h)} points.`);
+  if (s.viewport) lines.push(`Recorded area: ${Math.round(s.viewport.w)}×${Math.round(s.viewport.h)} points (${s.device === "web" ? "the browser's page area, without its toolbar" : "the app's window"}); the screenshot shows exactly this.`);
+  else if (s.windowSize) lines.push(`Window: ${Math.round(s.windowSize.w)}×${Math.round(s.windowSize.h)} points.`);
   if (s.element?.describe) lines.push(`Element (macOS accessibility):\n${String(s.element.describe).slice(0, 1200)}`);
   if (s.dom) lines.push(`From the page (Tweak's dev helper):\n${String(s.dom).slice(0, 2500)}`);
   if (s.screenshot) lines.push(`Screenshot at this moment: ${s.screenshot}`);
@@ -97,7 +102,8 @@ export function buildDemoPrompt({ recording, folder, project }) {
     "- Mark each step's target with data-hit=\"a-name\" and use [data-hit=\"a-name\"] as the step's target. Every target must match exactly one element on its screen.",
     "- Make it explorable: every element that leads to another screen you built gets data-go=\"ID\": the recorded targets and also other obvious navigation (menu items, tabs, back links, buttons) when you built where they go. data-go=\"back\" goes back. Never point data-go at a screen that doesn't exist. Inputs, checkboxes and selects stay real form controls so people can play with them.",
     "- Steps: click (with go when the screen changes), type (target an input or textarea; value is the text), key (value like \"Enter\" or \"⌘K\"; go if it changed the screen), tab (the user switched browser tab: target is optional, go is the screen in that tab), handoff (the user moved from the browser to the phone or back: no target, go is the screen on the other device), navigate (the page changed another way: go).",
-    "- Clean the story up: merge repeated clicks and typing into one step, drop clicks that changed nothing unless they matter, and leave out anything unrelated to the app being shown (Tweak itself, other apps, desktop clicks). Keep the order.",
+    "- Cut what doesn't help the demo. People make mistakes while recording: a wrong click they then undo, a menu opened and closed again, going back to try again, a typo they deleted, a page they opened by accident, scrolling around looking for something. Leave those out and keep only the path that shows the feature, as if it had been done right the first time. Merge repeated clicks and typing into one step, drop clicks that changed nothing unless they matter, and leave out anything unrelated to the app being shown.",
+    "- Waiting isn't part of the story: pauses, spinners, loading screens and half-loaded pages (long gaps between step times are usually this). Don't build screens for them; go straight to the loaded state. The player sets its own pace.",
     "- Captions: one short sentence each, saying what happens and why it matters to someone watching, e.g. \"Open the overdue invoice\" or \"Pay it from the phone\". No step numbers.",
     "- When you're done, read screens.html once more and check: every step's screen exists, every target matches one element, every go and data-go names a screen that exists, and the JSON parses.",
     "",

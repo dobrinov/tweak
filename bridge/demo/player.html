@@ -38,6 +38,9 @@
   #devices { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 48px; padding: 28px; }
   .slot { position: relative; flex: none; transition: opacity .35s, filter .35s, transform .35s; }
   .slot.idle { opacity: .38; filter: saturate(.4); transform: scale(.97); }
+  .slot.off { display: none; }
+  .slot.pop { animation: pop .45s cubic-bezier(.2,.8,.2,1); }
+  @keyframes pop { from { opacity: 0; transform: translateX(60px) scale(.94); } }
   .slot .tag { position: absolute; left: 0; right: 0; top: -22px; text-align: center; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
   .slot:not(.idle) .tag { color: var(--accent); }
   .device { transform-origin: 0 0; position: absolute; left: 0; top: 0; }
@@ -180,6 +183,7 @@
     <button role="tab" data-mode="explore" aria-selected="false">✋ Explore</button>
   </div>
   <div class="tools">
+    <button class="tool" id="phoneBtn" title="Show or hide the phone (M)" hidden><span aria-hidden="true">📱</span><span class="label">Phone</span></button>
     <button class="tool" id="hotspotsBtn" title="Show what you can click (H)"><span aria-hidden="true">◎</span><span class="label">Hotspots</span></button>
     <button class="tool" id="screensBtn" title="All screens (S)"><span aria-hidden="true">▦</span><span class="label">Screens</span></button>
     <button class="tool" id="helpBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
@@ -199,6 +203,7 @@
       <dt><kbd>P</kbd></dt><dd>Back to playback</dd>
       <dt><kbd>H</kbd></dt><dd>Show clickable areas</dd>
       <dt><kbd>S</kbd></dt><dd>All screens</dd>
+      <dt><kbd>M</kbd></dt><dd>Show or hide the phone</dd>
       <dt><kbd>Home</kbd></dt><dd>From the start</dd>
     </dl>
   </div>
@@ -350,7 +355,8 @@
     const cs = getComputedStyle(stage);
     const availW = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const availH = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - (order.length > 1 ? 22 : 0);
-    const list = [...devices.values()];
+    if (!devices.size) return;
+    const list = [...devices.values()].filter((d) => !d.slot.classList.contains("off"));
     const gap = list.length > 1 ? parseFloat(cs.columnGap) || 48 : 0;
     // The phone is drawn bigger relative to the browser than its points would make it, so it stays readable.
     const boost = (d) => (d.kind === "mobile" && list.length > 1 ? 1.25 : 1);
@@ -392,10 +398,12 @@
     return layer;
   }
 
-  function show(id, { animate = true } = {}) {
+  function show(id, { animate = true, reveal = true } = {}) {
     const screen = screens.get(id);
     if (!screen) return null;
     const d = devices.get(screen.device);
+    // Something happens on the phone: bring it in if it was put away.
+    if (reveal && d.kind === "mobile") setPhone(true);
     if (!d.styled) {
       const st = document.createElement("style");
       st.textContent = BASE + "\n" + css;
@@ -422,9 +430,25 @@
     } else {
       $(".status", d.el).classList.toggle("light", screen.statusLight);
     }
-    focusDevice(d.kind);
+    if (reveal) focusDevice(d.kind);
     refreshPanel();
     return layer;
+  }
+
+  // ---- the phone can be put away, and comes back by itself ---------------------------
+  const phone = devices.get("mobile");
+  const phoneToggle = Boolean(phone && devices.size > 1);
+  function setPhone(on, { animate = true } = {}) {
+    if (!phoneToggle) return;
+    const was = !phone.slot.classList.contains("off");
+    if (was === on) return;
+    phone.slot.classList.toggle("off", !on);
+    if (on && animate && !reduced) { phone.slot.classList.remove("pop"); void phone.slot.offsetWidth; phone.slot.classList.add("pop"); }
+    if (!on && active === "mobile") focusDevice(order.find((k) => k !== "mobile"));
+    $("#phoneBtn").classList.toggle("on", on);
+    $("#phoneBtn").setAttribute("aria-pressed", on);
+    layout();
+    requestAnimationFrame(placeCursorOnStep);
   }
 
   let active = null;
@@ -514,7 +538,7 @@
         const last = [...steps.slice(0, at + 1)].reverse().find((x) => screens.get(x.screen)?.device === d.kind)
           || steps.find((x) => screens.get(x.screen)?.device === d.kind);
         const id = last ? last.screen : [...screens.values()].find((x) => x.device === d.kind)?.id;
-        if (id && d.current !== id) show(id, { animate });
+        if (id && d.current !== id) show(id, { animate, reveal: false });
       }
       show(at >= steps.length ? (steps[steps.length - 1].go && screens.has(steps[steps.length - 1].go) ? steps[steps.length - 1].go : s.screen) : s.screen, { animate });
     }
@@ -816,6 +840,7 @@
   $("#resumeBtn").addEventListener("click", enterPlay);
   $("#screensBtn").addEventListener("click", () => togglePanel());
   $("#hotspotsBtn").addEventListener("click", toggleHints);
+  $("#phoneBtn").addEventListener("click", () => setPhone(phone.slot.classList.contains("off")));
   $("#helpBtn").addEventListener("click", () => { $("#help").hidden = !$("#help").hidden; });
   $("#help").addEventListener("click", () => ($("#help").hidden = true));
 
@@ -831,6 +856,7 @@
     else if (k === "p" || k === "P") { hideStart(); enterPlay(); }
     else if (k === "h" || k === "H") toggleHints();
     else if (k === "s" || k === "S") togglePanel();
+    else if ((k === "m" || k === "M") && phoneToggle) setPhone(phone.slot.classList.contains("off"));
     else if (k === "?") $("#help").hidden = !$("#help").hidden;
     else if (k === "Home") { hideStart(); goTo(0, { animate: true }); }
     else if (k === "Escape") { togglePanel(false); $("#help").hidden = true; }
@@ -843,9 +869,16 @@
     $("#startPlay").disabled = $("#startExplore").disabled = true;
     return;
   }
+  if (phoneToggle) {
+    $("#phoneBtn").hidden = false;
+    // Put away until the demo gets to it, unless it starts there.
+    phone.slot.classList.toggle("off", screens.get(firstScreen)?.device !== "mobile");
+    $("#phoneBtn").classList.toggle("on", !phone.slot.classList.contains("off"));
+    layout();
+  }
   for (const d of devices.values()) {
     const first = steps.find((s) => screens.get(s.screen).device === d.kind)?.screen || [...screens.values()].find((s) => s.device === d.kind).id;
-    show(first, { animate: false });
+    show(first, { animate: false, reveal: false });
   }
   const fromHash = parseInt(location.hash.slice(1), 10);
   if (fromHash > 0 && fromHash <= steps.length) { hideStart(); goTo(fromHash - 1); }

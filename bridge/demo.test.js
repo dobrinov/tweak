@@ -39,7 +39,7 @@ test("the demo prompt describes every step and the contract", () => {
   assert.match(prompt, /Write one file: \/tmp\/d\/screens\.html/);
   assert.match(prompt, /read only: never change/);
   assert.match(prompt, /Step 2 · 2\.1 s · Google Chrome, web, page http:\/\/localhost:3000\/invoices/);
-  assert.match(prompt, /Clicked row “Acme Corp” at \(300, 200\)/);
+  assert.match(prompt, /Clicked row “Acme Corp” at \(300, 200\) in the recorded area/);
   assert.match(prompt, /From the page \(Tweak's dev helper\):\nselector: tr\.acme/);
   assert.match(prompt, /Typed a password \(show it as dots\)/);
   assert.doesNotMatch(prompt, /hunter2/);

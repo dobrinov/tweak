@@ -16,6 +16,7 @@ import { watchFolder } from "./watch.js";
 export const DEFAULT_PORT = 47321;
 const HELPER = fileURLToPath(new URL("./helper.js", import.meta.url));
 const INSPECT_TIMEOUT = 700;
+const STARTED = Date.now();
 
 // Pages on your own machine may connect, but only as the dev helper (see helper.js):
 // they can answer "what's here?" and nothing else. Other websites are refused.
@@ -123,7 +124,8 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
     const broadcast = (msg) => {
       for (const client of wss.clients) if (client.readyState === client.OPEN) client.send(JSON.stringify(msg));
     };
-    send({ type: "hello", version: VERSION, agent: "Claude Code" });
+    // pid, folder and start time let the Mac app spot a bridge left over from an older build of itself.
+    send({ type: "hello", version: VERSION, agent: "Claude Code", pid: process.pid, dir: path.dirname(HELPER), started: STARTED });
     const ping = setInterval(() => send({ type: "ping" }), 20000);
     ws.on("close", () => clearInterval(ping));
 

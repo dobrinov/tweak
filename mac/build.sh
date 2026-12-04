@@ -71,6 +71,7 @@ fi
 
 if [[ "${1:-}" == "--install" ]]; then
   pkill -x Tweak 2>/dev/null && sleep 0.5 || true
+  pkill -f "Tweak.app/Contents/Resources/bridge/cli.js" 2>/dev/null || true
   # /Applications if we can write there, else ~/Applications.
   DEST=/Applications
   [[ -w "$DEST" ]] || { DEST="$HOME/Applications"; mkdir -p "$DEST"; }

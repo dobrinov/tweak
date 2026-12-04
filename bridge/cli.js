@@ -16,6 +16,18 @@ if (command !== "connect") {
 }
 
 const port = Number(process.env.TWEAK_PORT) || DEFAULT_PORT;
+
+// Started by the Mac app: go away with it, so a newer Tweak never talks to an old bridge.
+const parent = Number(process.env.TWEAK_PARENT_PID);
+if (parent) {
+  setInterval(() => {
+    try {
+      process.kill(parent, 0);
+    } catch {
+      process.exit(0);
+    }
+  }, 2000).unref();
+}
 try {
   await startServer({ port, watch });
   console.log(`Tweak bridge running on ws://127.0.0.1:${port}. Keep this terminal open.`);

@@ -11,6 +11,7 @@ final class DemoRecorder {
 
     let id: String
     let folder: URL
+    let targets: [DemoTarget]
     private let bridge: Bridge
     private let started = Date()
     private(set) var steps: [[String: Any]] = []
@@ -41,8 +42,9 @@ final class DemoRecorder {
         return u
     }
 
-    init(bridge: Bridge) {
+    init(bridge: Bridge, targets: [DemoTarget]) {
         self.bridge = bridge
+        self.targets = targets
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyyMMdd-HHmmss"
         id = "demo-" + stamp.string(from: Date())
@@ -69,8 +71,9 @@ final class DemoRecorder {
             self?.checkPlace()
         }
         hud = DemoHUD(recorder: self)
-        // The first step: where the demo starts, as it looks now.
-        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+        // The first step: where the demo starts, as it looks now, in the first app picked.
+        if let first = targets.first, let app = NSRunningApplication(processIdentifier: first.pid) {
+            app.activate()
             activated(app, first: true)
         }
     }
@@ -96,7 +99,7 @@ final class DemoRecorder {
     /// Stops recording, adds how it looks at the end, and waits for the screenshots.
     func finish() async -> Bool {
         flushTyping()
-        if let w = lastWindow.flatMap({ last in Inspector.windows().first { $0.id == last.id } }) ?? frontWindow() {
+        if let w = lastWindow.flatMap({ last in Inspector.windows().first { $0.id == last.id } }) ?? targets.first?.window {
             add(base("end", window: w), window: w)
         }
         stopWatching()
@@ -127,9 +130,10 @@ final class DemoRecorder {
 
     private func click(at p: CGPoint) {
         flushTyping()
-        guard let win = Inspector.window(at: p) else { return }
+        guard let win = Inspector.window(at: p), isTarget(win.pid) else { return }
         var step = base("click", window: win)
-        step["point"] = ["x": p.x - win.frame.minX, "y": p.y - win.frame.minY]
+        let area = DemoTarget.captureRect(of: win)
+        step["point"] = ["x": p.x - area.minX, "y": p.y - area.minY]
         var picked: Picked?
         if let (el, w) = Inspector.element(at: p) {
             let pk = Inspector.pick(el, window: w)
@@ -141,6 +145,7 @@ final class DemoRecorder {
     }
 
     private func key(_ code: Int, _ flags: NSEvent.ModifierFlags, _ chars: String?, _ plain: String?) {
+        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, isTarget(front) else { return }
         let mods = flags.intersection([.command, .control, .option])
         // Tweak's own shortcuts aren't part of the demo.
         if !mods.isEmpty, Action.allCases.contains(where: { a in Hotkeys.shared.shortcut(for: a).map { $0.keyCode == UInt32(code) && $0.flags == flags.intersection([.command, .control, .option, .shift]) } ?? false }) { return }
@@ -206,7 +211,7 @@ final class DemoRecorder {
     }
 
     private func activated(_ app: NSRunningApplication?, first: Bool = false) {
-        guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        guard let app, isTarget(app.processIdentifier) else { return }
         flushTyping()
         // Let the app bring its window forward, then see whether a click already covered it.
         DispatchQueue.main.asyncAfter(deadline: .now() + (first ? 0 : 0.5)) { [weak self] in
@@ -222,7 +227,7 @@ final class DemoRecorder {
 
     /// A new page or tab without a click: the front window's title changed.
     private func checkPlace() {
-        guard typing == nil, let w = frontWindow() else { return }
+        guard typing == nil, let w = frontWindow(), isTarget(w.pid) else { return }
         defer { place = (w.pid, w.title) }
         guard let old = place, old.pid == w.pid, old.title != w.title else { return }
         let now = Date().timeIntervalSince(started)
@@ -243,6 +248,8 @@ final class DemoRecorder {
             "app": w.app, "pid": w.pid, "window": w.title, "device": device,
             "windowSize": ["w": w.frame.width, "h": w.frame.height],
         ]
+        let area = DemoTarget.captureRect(of: w)
+        s["viewport"] = ["w": area.width, "h": area.height]
         if let b = app?.bundleIdentifier { s["bundleId"] = b }
         if let platform { s["platform"] = platform }
         return s
@@ -250,7 +257,8 @@ final class DemoRecorder {
 
     private func element(_ p: Picked, in w: ScreenWindow) -> [String: Any] {
         var e: [String: Any] = ["label": p.label, "describe": String(p.details.prefix(1500))]
-        e["frame"] = ["x": p.frame.minX - w.frame.minX, "y": p.frame.minY - w.frame.minY, "w": p.frame.width, "h": p.frame.height]
+        let area = DemoTarget.captureRect(of: w)
+        e["frame"] = ["x": p.frame.minX - area.minX, "y": p.frame.minY - area.minY, "w": p.frame.width, "h": p.frame.height]
         if let s = p.selector { e["selector"] = s }
         return e
     }
@@ -269,8 +277,9 @@ final class DemoRecorder {
         onChange?()
         let url = folder.appendingPathComponent(file)
         let bridge = bridge
+        let area = DemoTarget.captureRect(of: window)
         pending.append(Task { @MainActor [weak self] in
-            if let img = try? await Capture.image(ofWindow: window.id), let data = Capture.png(Self.shrink(img, maxWidth: 1600)) {
+            if let img = try? await Capture.image(of: area), let data = Capture.png(Self.shrink(img, maxWidth: 1600)) {
                 try? data.write(to: url)
             } else {
                 self?.steps[index]["screenshot"] = nil
@@ -283,6 +292,8 @@ final class DemoRecorder {
             }
         })
     }
+
+    private func isTarget(_ pid: pid_t) -> Bool { targets.contains { $0.pid == pid } }
 
     private func frontWindow() -> ScreenWindow? {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
