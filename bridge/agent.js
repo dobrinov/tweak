@@ -100,7 +100,7 @@ export function describeArea(c) {
   return lines;
 }
 
-function describeTool(block) {
+export function describeTool(block) {
   const input = block.input || {};
   const file = input.file_path || input.path || input.notebook_path;
   const name = file ? path.basename(file) : null;
@@ -121,7 +121,7 @@ function describeTool(block) {
   }
 }
 
-function parseResult(event) {
+export function parseResult(event) {
   if (event.structured_output && typeof event.structured_output === "object") return event.structured_output;
   const text = typeof event.result === "string" ? event.result : "";
   const match = text.match(/\{[\s\S]*\}/);

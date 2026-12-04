@@ -17,6 +17,17 @@ if (prompt.includes("temporary and only in their tab")) {
   process.exit(0);
 }
 
+if (prompt.includes("Turn the recording into the screens")) {
+  // Record a demo: write the screens the way Claude would, from the test fixture.
+  const fs = await import("node:fs");
+  const fixture = new URL("./demo/fixture.html", import.meta.url);
+  line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: `${process.cwd()}/step-01.png` } }] } });
+  line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write", input: { file_path: `${process.cwd()}/screens.html` } }] } });
+  if (!process.env.FAKE_CLAUDE_NO_SCREENS) fs.copyFileSync(fixture, `${process.cwd()}/screens.html`);
+  line({ type: "result", subtype: "success", is_error: false, structured_output: { title: "Chasing an overdue invoice", summary: "Six steps across the web app and the phone." } });
+  process.exit(0);
+}
+
 const tools = process.argv[process.argv.indexOf("--tools") + 1];
 line({ type: "system", subtype: "init", cwd: process.cwd(), tools });
 line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: `${process.cwd()}/index.html` } }] } });

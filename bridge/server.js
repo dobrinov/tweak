@@ -9,6 +9,7 @@ import path from "node:path";
 import { resolveProject, localPort, projectForFolder } from "./project.js";
 import { PLAYGROUND_DIR, ensurePlayground, resetPlayground, servePlayground } from "./playground.js";
 import { runBatch, runRetouch } from "./agent.js";
+import { runDemo, isDemoFolder } from "./demo.js";
 import { saveScreenshot, reveal } from "./files.js";
 import { watchFolder } from "./watch.js";
 
@@ -31,7 +32,7 @@ const VERSION = "0.7.0";
 // Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
 const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 
-export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch, retouch = runRetouch, watch, playground = PLAYGROUND_DIR } = {}) {
+export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch, retouch = runRetouch, demo = runDemo, watch, playground = PLAYGROUND_DIR } = {}) {
   // Plain HTTP on the same port serves the practice app at /playground/ (GET only, nothing else).
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && new URL(req.url, "http://localhost").pathname === "/tweak.js") {
@@ -170,6 +171,34 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
               },
             });
             for (const c of comments) running.set(c.id, { stop: () => runner.stop(), folder });
+            break;
+          }
+          case "buildDemo": {
+            // A recorded demo (from the Mac app) becomes a clickable prototype.
+            if (!isDemoFolder(msg.folder)) {
+              reply({ type: "error", message: "That isn't a Tweak demo folder." });
+              break;
+            }
+            let project = null;
+            try {
+              project = msg.projectFolder ? await projectForFolder(msg.projectFolder) : msg.url ? await projectFor(msg.url) : null;
+            } catch {}
+            const id = String(msg.demoId || "");
+            log(`demo: ${id} → ${msg.folder}${project ? ` (reading ${project.folder})` : ""}`);
+            reply({ type: "accepted", project });
+            const runner = demo({
+              id,
+              folder: msg.folder,
+              project: project?.folder,
+              onEvent: (ev) => {
+                if (ev.type !== "progress") {
+                  running.delete(id);
+                  log(`${ev.type}: ${id} ${ev.summary || ev.reason || ""}`);
+                }
+                broadcast(ev);
+              },
+            });
+            running.set(id, { stop: () => runner.stop(), folder: msg.folder });
             break;
           }
           case "retouch": {

@@ -1,0 +1,856 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo</title>
+<style>
+  :root {
+    --ink: #10141d; --ink-2: #171b26; --ink-3: #222838; --line: #2c3346;
+    --text: #e9ecf2; --text-2: #9aa3b5; --accent: #3fb950; --accent-2: #2ea043; --warm: #f0a64a;
+    --radius: 12px;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--ink); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden;
+    display: grid; grid-template-rows: auto 1fr auto; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  kbd { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--ink-3); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; color: var(--text); }
+
+  /* top bar */
+  .bar { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--ink-2); min-width: 0; }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+  .brand svg { flex: none; }
+  .brand h1 { margin: 0; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brand small { color: var(--text-2); white-space: nowrap; }
+  .modes { display: flex; background: var(--ink-3); border-radius: 10px; padding: 3px; flex: none; }
+  .modes button { padding: 6px 14px; border-radius: 8px; color: var(--text-2); font-weight: 600; display: flex; gap: 6px; align-items: center; }
+  .modes button.on { background: var(--text); color: var(--ink); }
+  .tools { display: flex; gap: 6px; flex: 1; justify-content: flex-end; }
+  .tool { padding: 6px 10px; border-radius: 8px; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+  .tool:hover, .tool.on { background: var(--ink-3); color: var(--text); }
+
+  /* stage */
+  #stage { position: relative; overflow: hidden; min-height: 0;
+    background: radial-gradient(1200px 600px at 50% 0%, #1b2233 0%, var(--ink) 70%); }
+  #devices { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 48px; padding: 28px; }
+  .slot { position: relative; flex: none; transition: opacity .35s, filter .35s, transform .35s; }
+  .slot.idle { opacity: .38; filter: saturate(.4); transform: scale(.97); }
+  .slot .tag { position: absolute; left: 0; right: 0; top: -22px; text-align: center; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
+  .slot:not(.idle) .tag { color: var(--accent); }
+  .device { transform-origin: 0 0; position: absolute; left: 0; top: 0; }
+
+  .web { background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.08); }
+  .web .chrome { background: #dfe3ea; height: 40px; display: flex; align-items: flex-end; padding: 0 10px; gap: 12px; }
+  .web .lights { display: flex; gap: 7px; align-self: center; }
+  .web .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; display: block; }
+  .web .lights i:nth-child(2) { background: #febc2e; } .web .lights i:nth-child(3) { background: #28c840; }
+  .web .tabs { display: flex; gap: 2px; min-width: 0; flex: 1; }
+  .web .tab { color: #3b4252; font-size: 12px; height: 32px; padding: 0 14px; display: flex; align-items: center; gap: 8px; border-radius: 9px 9px 0 0;
+    max-width: 220px; min-width: 60px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .2s; }
+  .web .tab::before { content: ""; width: 12px; height: 12px; border-radius: 3px; background: #9aa3b5; flex: none; }
+  .web .tab span { overflow: hidden; text-overflow: ellipsis; }
+  .web .tab.on { background: #fff; color: #10141d; }
+  .web .tab.flash { background: #cfeed6; }
+  .web .addr { height: 38px; background: #fff; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid #e4e7ee; }
+  .web .nav { width: 26px; height: 26px; border-radius: 6px; color: #5b6475; font-size: 18px; line-height: 1; }
+  .web .nav:hover { background: #eef0f4; }
+  .web .url { flex: 1; height: 26px; border-radius: 13px; background: #eef0f4; color: #3b4252; font-size: 12.5px; display: flex; align-items: center; padding: 0 14px; gap: 6px; overflow: hidden; white-space: nowrap; }
+  .web .url::before { content: "⌂"; color: #8a93a6; }
+  .web .viewport { position: relative; overflow: hidden; background: #fff; }
+
+  .desktop { background: #f4f5f7; border-radius: 12px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.08); }
+  .desktop .chrome { height: 30px; background: #e6e8ec; display: flex; align-items: center; padding: 0 12px; gap: 12px; color: #3b4252; font-size: 12px; font-weight: 600; }
+  .desktop .chrome .lights { display: flex; gap: 7px; } .desktop .chrome .lights i { width: 12px; height: 12px; border-radius: 50%; background: #c9ccd3; display: block; }
+  .desktop .chrome .name { flex: 1; text-align: center; margin-right: 60px; }
+  .desktop .viewport { position: relative; overflow: hidden; }
+
+  .mobile { background: #0b0d12; border-radius: 58px; padding: 14px; box-shadow: 0 30px 80px rgba(0,0,0,.6), 0 0 0 2px #2d3240, inset 0 0 0 2px #1a1e28; }
+  .mobile .viewport { position: relative; overflow: hidden; border-radius: 44px; background: #fff; }
+  .mobile .status { position: absolute; z-index: 3; left: 0; right: 0; top: 0; height: 54px; display: flex; align-items: center; justify-content: space-between; padding: 6px 30px 0 40px;
+    font: 600 16px system-ui, -apple-system, sans-serif; color: #111; pointer-events: none; }
+  .mobile .status.light { color: #fff; }
+  .mobile .island { position: absolute; left: 50%; top: 11px; width: 124px; height: 36px; background: #000; border-radius: 20px; transform: translateX(-50%); }
+  .mobile .icons { display: flex; gap: 6px; align-items: center; }
+  .mobile .icons i { display: block; background: currentColor; border-radius: 2px; }
+  .mobile .home { position: absolute; z-index: 3; left: 50%; bottom: 8px; width: 134px; height: 5px; border-radius: 3px; background: #111; transform: translateX(-50%); opacity: .85; pointer-events: none; }
+
+  .host { position: absolute; inset: 0; }
+
+  /* the hand-off arrow between devices */
+  #handoff { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.8); opacity: 0; pointer-events: none; z-index: 20;
+    background: var(--text); color: var(--ink); padding: 10px 16px; border-radius: 999px; font-weight: 650; box-shadow: 0 10px 30px rgba(0,0,0,.4);
+    transition: opacity .3s, transform .3s; display: flex; gap: 8px; align-items: center; }
+  #handoff.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+
+  /* cursor */
+  #cursor { position: fixed; left: 0; top: 0; width: 26px; height: 26px; z-index: 50; pointer-events: none; opacity: 0;
+    transition-property: transform, opacity; transition-timing-function: cubic-bezier(.45,.05,.25,1); transition-duration: .6s, .25s; will-change: transform; }
+  #cursor.show { opacity: 1; }
+  #cursor svg { filter: drop-shadow(0 2px 3px rgba(0,0,0,.45)); }
+  #cursor.touch svg { display: none; }
+  #cursor.touch::after { content: ""; position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; border-radius: 50%; background: rgba(255,255,255,.55); border: 2px solid rgba(0,0,0,.35); }
+  .ripple { position: fixed; z-index: 49; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; border: 3px solid var(--accent); pointer-events: none;
+    animation: ripple .6s ease-out forwards; }
+  @keyframes ripple { from { transform: scale(.4); opacity: 1; } to { transform: scale(2.6); opacity: 0; } }
+  .spot { position: fixed; z-index: 48; pointer-events: none; border-radius: 8px; box-shadow: 0 0 0 3px var(--accent), 0 0 0 9999px rgba(10, 13, 20, .18);
+    transition: all .35s ease; opacity: 0; }
+  .spot.show { opacity: 1; }
+
+  /* start / end cards */
+  .overlay { position: absolute; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(10, 13, 20, .55); backdrop-filter: blur(3px); }
+  .overlay[hidden] { display: none; }
+  .card { background: var(--ink-2); border: 1px solid var(--line); border-radius: 18px; padding: 26px 28px; width: min(440px, calc(100vw - 32px)); text-align: center; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+  .card h2 { margin: 0 0 6px; font-size: 20px; }
+  .card p { margin: 0 0 18px; color: var(--text-2); }
+  .card .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .btn { padding: 10px 18px; border-radius: 10px; background: var(--ink-3); border: 1px solid var(--line); font-weight: 600; display: inline-flex; gap: 8px; align-items: center; }
+  .btn:hover { border-color: #3a4359; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #07130a; }
+  .btn.primary:hover { background: #4cc85e; }
+  .meta { margin-top: 14px; font-size: 12px; color: var(--text-2); }
+
+  /* dock */
+  .dock { border-top: 1px solid var(--line); background: var(--ink-2); padding: 12px 16px 14px; display: grid; gap: 10px; }
+  .now { display: flex; align-items: center; gap: 14px; min-height: 40px; }
+  .count { flex: none; font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-2); background: var(--ink-3); border-radius: 7px; padding: 4px 8px; }
+  #caption { margin: 0; font-size: 17px; font-weight: 600; flex: 1; min-width: 0; }
+  #caption small { display: block; font-size: 12.5px; font-weight: 400; color: var(--text-2); margin-top: 2px; }
+  .controls { display: flex; align-items: center; gap: 4px; flex: none; }
+  .ctl { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; color: var(--text); }
+  .ctl:hover { background: var(--ink-3); }
+  .ctl:disabled { opacity: .35; cursor: default; background: none; }
+  .ctl.play { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: #07130a; }
+  .ctl.play:hover { background: #4cc85e; }
+  .speed { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; width: auto; padding: 0 10px; color: var(--text-2); }
+  .explore-only { display: none !important; }
+  body.explore .explore-only { display: flex !important; }
+  body.explore .play-only { display: none !important; }
+
+  #timeline { display: flex; gap: 3px; align-items: center; height: 18px; }
+  .tick { flex: 1; height: 6px; border-radius: 3px; background: var(--ink-3); position: relative; cursor: pointer; transition: height .15s, background .2s; min-width: 6px; }
+  .tick:hover { height: 10px; }
+  .tick.done { background: #2f6b3a; }
+  .tick.on { background: var(--accent); height: 10px; }
+  .tick.t-mobile::after { content: ""; position: absolute; left: 50%; top: -7px; width: 4px; height: 4px; border-radius: 50%; background: var(--warm); transform: translateX(-50%); }
+  .tip { position: fixed; z-index: 80; pointer-events: none; background: var(--text); color: var(--ink); font-size: 12.5px; font-weight: 600; padding: 6px 10px; border-radius: 8px; max-width: 320px; transform: translate(-50%, -100%); opacity: 0; transition: opacity .12s; }
+  .tip.show { opacity: 1; }
+
+  /* screens panel */
+  #panel { position: absolute; z-index: 40; top: 12px; right: 12px; bottom: 12px; width: 280px; background: var(--ink-2); border: 1px solid var(--line); border-radius: 14px; overflow: auto; padding: 10px; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+  #panel[hidden] { display: none; }
+  #panel h3 { margin: 10px 8px 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
+  .screen-item { width: 100%; text-align: left; padding: 8px 10px; border-radius: 9px; display: grid; gap: 1px; }
+  .screen-item:hover { background: var(--ink-3); }
+  .screen-item.on { background: var(--ink-3); box-shadow: inset 3px 0 0 var(--accent); }
+  .screen-item b { font-weight: 600; font-size: 13px; }
+  .screen-item span { color: var(--text-2); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  #help { position: absolute; z-index: 70; right: 12px; top: 12px; background: var(--ink-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; box-shadow: 0 20px 50px rgba(0,0,0,.45); width: 270px; }
+  #help[hidden] { display: none; }
+  #help h3 { margin: 0 0 8px; font-size: 13px; }
+  #help dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 12px; margin: 0; font-size: 12.5px; color: var(--text-2); align-items: center; }
+  #help dt { text-align: right; }
+
+  .toast { position: absolute; z-index: 45; left: 50%; bottom: 16px; transform: translate(-50%, 8px); opacity: 0; background: var(--text); color: var(--ink); font-weight: 600; font-size: 13px;
+    padding: 8px 14px; border-radius: 999px; transition: opacity .2s, transform .2s; pointer-events: none; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 720px) {
+    .brand small, .tool .label { display: none; }
+    #devices { gap: 24px; padding: 28px 8px 12px; }
+    #caption { font-size: 15px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #cursor, .slot, .spot { transition-duration: 0s !important; }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#10141d" stroke="#2c3346"/><path d="M32 15a17 17 0 0 1 0 34H19.5a4.5 4.5 0 0 1-4.5-4.5V32a17 17 0 0 1 17-17z" fill="#3fb950"/></svg>
+    <h1 id="title">Demo</h1>
+    <small id="sub"></small>
+  </div>
+  <div class="modes" role="tablist" aria-label="Mode">
+    <button role="tab" data-mode="play" class="on" aria-selected="true">▶ Playback</button>
+    <button role="tab" data-mode="explore" aria-selected="false">✋ Explore</button>
+  </div>
+  <div class="tools">
+    <button class="tool" id="hotspotsBtn" title="Show what you can click (H)"><span aria-hidden="true">◎</span><span class="label">Hotspots</span></button>
+    <button class="tool" id="screensBtn" title="All screens (S)"><span aria-hidden="true">▦</span><span class="label">Screens</span></button>
+    <button class="tool" id="helpBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+  </div>
+</header>
+
+<main id="stage">
+  <div id="devices"></div>
+  <div id="handoff"><span id="handoffText"></span></div>
+  <aside id="panel" hidden aria-label="Screens"></aside>
+  <div id="help" hidden>
+    <h3>Keyboard</h3>
+    <dl>
+      <dt><kbd>Space</kbd></dt><dd>Play / pause</dd>
+      <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous / next step</dd>
+      <dt><kbd>E</kbd></dt><dd>Explore on your own</dd>
+      <dt><kbd>P</kbd></dt><dd>Back to playback</dd>
+      <dt><kbd>H</kbd></dt><dd>Show clickable areas</dd>
+      <dt><kbd>S</kbd></dt><dd>All screens</dd>
+      <dt><kbd>Home</kbd></dt><dd>From the start</dd>
+    </dl>
+  </div>
+  <div class="overlay" id="start">
+    <div class="card">
+      <h2 id="startTitle">Demo</h2>
+      <p id="startSummary"></p>
+      <div class="row">
+        <button class="btn primary" id="startPlay">▶ Play the demo</button>
+        <button class="btn" id="startExplore">✋ Explore it yourself</button>
+      </div>
+      <div class="meta" id="startMeta"></div>
+    </div>
+  </div>
+  <div class="overlay" id="end" hidden>
+    <div class="card">
+      <h2>That’s the demo</h2>
+      <p>Watch it again, or click around the screens yourself.</p>
+      <div class="row">
+        <button class="btn" id="endReplay">↺ Replay</button>
+        <button class="btn primary" id="endExplore">✋ Explore it yourself</button>
+      </div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+</main>
+
+<footer class="dock">
+  <div class="now">
+    <span class="count" id="count"></span>
+    <p id="caption"></p>
+    <div class="controls play-only">
+      <button class="ctl" id="restartBtn" title="From the start (Home)" aria-label="From the start">↺</button>
+      <button class="ctl" id="prevBtn" title="Previous step (←)" aria-label="Previous step">◀</button>
+      <button class="ctl play" id="playBtn" title="Play / pause (Space)" aria-label="Play">▶</button>
+      <button class="ctl" id="nextBtn" title="Next step (→)" aria-label="Next step">▶▏</button>
+      <button class="ctl speed" id="speedBtn" title="Speed">1×</button>
+    </div>
+    <div class="controls explore-only">
+      <button class="btn" id="backBtn" title="Back">‹ Back</button>
+      <button class="btn primary" id="resumeBtn" title="Back to playback (P)">▶ Resume demo</button>
+    </div>
+  </div>
+  <div id="timeline" class="play-only" role="list" aria-label="Steps"></div>
+</footer>
+
+<div id="cursor" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 26 26"><path d="M3 2l17 9.5-7.4 1.6L9.4 20z" fill="#fff" stroke="#10141d" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+<div class="spot" id="spot"></div>
+<div class="tip" id="tip"></div>
+
+<template id="tweak-source"><!--TWEAK:SCREENS--></template>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // ---- read what Claude built ------------------------------------------------------
+  const source = $("#tweak-source").content;
+  const css = $$("style", source).map((s) => s.textContent).join("\n");
+  let flow = { title: "Demo", steps: [] };
+  try { flow = JSON.parse($("#tweak-flow", source)?.textContent || "{}"); } catch (e) { console.error("Flow JSON:", e); }
+  const steps = (flow.steps || []).filter((s) => s && s.screen);
+  const screens = new Map();
+  for (const t of $$("template[data-screen]", source)) {
+    const d = t.dataset;
+    screens.set(d.screen, {
+      id: d.screen, template: t, device: ["mobile", "desktop"].includes(d.device) ? d.device : "web",
+      title: d.title || d.screen, url: d.url || "", tab: d.tab || d.title || "", app: d.app || "",
+      width: +d.width || (d.device === "mobile" ? 390 : 1280), height: +d.height || (d.device === "mobile" ? 844 : 800),
+      statusLight: d.status === "light",
+    });
+  }
+  // Steps naming a screen that doesn't exist can't be shown.
+  for (let i = steps.length - 1; i >= 0; i--) if (!screens.has(steps[i].screen)) steps.splice(i, 1);
+  const firstScreen = steps[0]?.screen || screens.keys().next().value;
+
+  document.title = flow.title || "Demo";
+  $("#title").textContent = flow.title || "Demo";
+  $("#startTitle").textContent = flow.title || "Demo";
+  $("#startSummary").textContent = flow.summary || "A clickable walkthrough.";
+  const kinds = [...new Set([...screens.values()].map((s) => s.device))];
+  const kindName = { web: "browser", mobile: "phone", desktop: "desktop app" };
+  $("#sub").textContent = `${steps.length} steps · ${screens.size} screens`;
+  $("#startMeta").textContent = `${steps.length} steps · ${screens.size} screens · ${kinds.map((k) => kindName[k]).join(" + ")}`;
+
+  // ---- devices -----------------------------------------------------------------------
+  const devices = new Map(); // kind -> {slot, el, viewport, root, current, tabs}
+  const order = ["web", "desktop", "mobile"].filter((k) => kinds.includes(k));
+  for (const kind of order) {
+    const list = [...screens.values()].filter((s) => s.device === kind);
+    const w = Math.max(...list.map((s) => s.width)), h = Math.max(...list.map((s) => s.height));
+    const slot = document.createElement("div");
+    slot.className = "slot";
+    const el = document.createElement("div");
+    el.className = `device ${kind}`;
+    let chromeH = 0, pad = 0;
+    if (kind === "web") {
+      el.innerHTML = `<div class="chrome"><div class="lights"><i></i><i></i><i></i></div><div class="tabs"></div></div>
+        <div class="addr"><button class="nav back" title="Back" aria-label="Back">‹</button><button class="nav fwd" aria-label="Forward" tabindex="-1">›</button><div class="url"></div></div>
+        <div class="viewport"><div class="host"></div></div>`;
+      chromeH = 78;
+    } else if (kind === "desktop") {
+      el.innerHTML = `<div class="chrome"><div class="lights"><i></i><i></i><i></i></div><div class="name"></div></div><div class="viewport"><div class="host"></div></div>`;
+      chromeH = 30;
+    } else {
+      el.innerHTML = `<div class="viewport"><div class="status"><span class="time">9:41</span><span class="island"></span>
+        <span class="icons"><i style="width:17px;height:11px"></i><i style="width:15px;height:11px;border-radius:50%"></i><i style="width:25px;height:12px;border-radius:3px"></i></span></div>
+        <div class="host"></div><div class="home"></div></div>`;
+      pad = 14;
+    }
+    const viewport = $(".viewport", el);
+    viewport.style.width = w + "px";
+    viewport.style.height = h + "px";
+    el.style.width = w + pad * 2 + "px";
+    el.style.height = h + chromeH + pad * 2 + "px";
+    if (order.length > 1) slot.innerHTML = `<div class="tag">${kindName[kind]}</div>`;
+    slot.append(el);
+    $("#devices").append(slot);
+    const host = $(".host", el);
+    const root = host.attachShadow({ mode: "open" });
+    const d = { kind, slot, el, viewport, host, root, w: w + pad * 2, h: h + chromeH + pad * 2, current: null, tabs: [] };
+    devices.set(kind, d);
+    if (kind === "web") {
+      // Tabs: one per distinct data-tab, in the order the demo visits them.
+      const seen = [];
+      for (const s of [...steps.map((st) => screens.get(st.screen)), ...list]) if (s && s.device === "web" && !seen.includes(s.tab)) seen.push(s.tab);
+      d.tabs = seen;
+      d.lastInTab = new Map();
+      $(".tabs", el).innerHTML = seen.map((t, i) => `<button class="tab" data-i="${i}" title="${esc(t)}"><span>${esc(t)}</span></button>`).join("");
+      $$(".tab", el).forEach((b) => b.addEventListener("click", () => {
+        if (mode !== "explore") return enterExplore();
+        const tab = d.tabs[+b.dataset.i];
+        const to = d.lastInTab.get(tab) || [...screens.values()].find((s) => s.device === "web" && s.tab === tab)?.id;
+        if (to) navigate(to, { push: true });
+      }));
+      $(".back", el).addEventListener("click", () => mode === "explore" ? back() : prev());
+    }
+    root.addEventListener("click", (e) => onScreenClick(e, d), true);
+    root.addEventListener("submit", (e) => e.preventDefault(), true);
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+
+  // Fit the devices into the stage.
+  function layout() {
+    const stage = $("#devices");
+    const cs = getComputedStyle(stage);
+    const availW = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const availH = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - (order.length > 1 ? 22 : 0);
+    const list = [...devices.values()];
+    const gap = list.length > 1 ? parseFloat(cs.columnGap) || 48 : 0;
+    // The phone is drawn bigger relative to the browser than its points would make it, so it stays readable.
+    const boost = (d) => (d.kind === "mobile" && list.length > 1 ? 1.25 : 1);
+    const totalW = list.reduce((a, d) => a + d.w * boost(d), 0) + gap * (list.length - 1);
+    const maxH = Math.max(...list.map((d) => d.h * boost(d)));
+    const s = Math.min(availW / totalW, availH / maxH, 1.15);
+    for (const d of list) {
+      const k = s * boost(d);
+      d.scale = k;
+      d.el.style.transform = `scale(${k})`;
+      d.slot.style.width = d.w * k + "px";
+      d.slot.style.height = d.h * k + "px";
+    }
+  }
+  addEventListener("resize", () => { layout(); placeCursorOnStep(); });
+
+  // ---- showing a screen --------------------------------------------------------------
+  const BASE = `:host{all:initial;display:block;position:absolute;inset:0}
+    .tw-layer{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;background:#fff;transition:opacity .25s ease, transform .3s ease;font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111;scrollbar-width:thin}
+    .tw-layer.enter{opacity:0;transform:translateX(18px)} .tw-layer.leave{opacity:0}
+    .tw-layer.instant{transition:none}
+    .tw-hint [data-go], .tw-hint [data-hit]{outline:2px solid #3fb950 !important;outline-offset:2px;animation:tw-pulse 1s ease-in-out infinite;cursor:pointer}
+    @keyframes tw-pulse{50%{outline-color:rgba(63,185,80,.25)}}
+    [data-go]{cursor:pointer}`;
+  let hints = false;
+
+  function render(screen) {
+    const layer = document.createElement("div");
+    layer.className = "tw-layer";
+    const wrap = document.createElement("div");
+    wrap.className = "tw-root";
+    wrap.dataset.screen = screen.id;
+    wrap.style.minHeight = "100%";
+    wrap.append(document.importNode(screen.template.content, true));
+    // No scripts or inline handlers in the screens: the player is the only code.
+    wrap.querySelectorAll("script").forEach((s) => s.remove());
+    wrap.querySelectorAll("*").forEach((el) => { for (const a of [...el.attributes]) if (/^on/i.test(a.name) || (a.name === "href" && /^\s*javascript:/i.test(a.value))) el.removeAttribute(a.name); });
+    layer.append(wrap);
+    return layer;
+  }
+
+  function show(id, { animate = true } = {}) {
+    const screen = screens.get(id);
+    if (!screen) return null;
+    const d = devices.get(screen.device);
+    if (!d.styled) {
+      const st = document.createElement("style");
+      st.textContent = BASE + "\n" + css;
+      d.root.append(st);
+      d.styled = true;
+    }
+    const old = $$(".tw-layer", d.root);
+    const layer = render(screen);
+    if (hints) layer.classList.add("tw-hint");
+    if (!animate || reduced || !old.length) layer.classList.add("instant");
+    else layer.classList.add("enter");
+    d.root.append(layer);
+    if (animate && !reduced && old.length) {
+      requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.remove("enter")));
+      old.forEach((o) => { o.classList.add("leave"); setTimeout(() => o.remove(), 300); });
+    } else old.forEach((o) => o.remove());
+    d.current = id;
+    if (d.kind === "web") {
+      $(".url", d.el).textContent = screen.url || screen.title;
+      d.lastInTab.set(screen.tab, id);
+      $$(".tab", d.el).forEach((b) => b.classList.toggle("on", d.tabs[+b.dataset.i] === screen.tab));
+    } else if (d.kind === "desktop") {
+      $(".name", d.el).textContent = screen.app || screen.title;
+    } else {
+      $(".status", d.el).classList.toggle("light", screen.statusLight);
+    }
+    focusDevice(d.kind);
+    refreshPanel();
+    return layer;
+  }
+
+  let active = null;
+  function focusDevice(kind) {
+    active = kind;
+    for (const d of devices.values()) d.slot.classList.toggle("idle", devices.size > 1 && d.kind !== kind);
+  }
+
+  const currentLayer = (kind = active) => { const l = $$(".tw-layer", devices.get(kind)?.root || document); return l[l.length - 1]; };
+  const findIn = (kind, sel) => { try { return sel ? currentLayer(kind)?.querySelector(sel) : null; } catch { return null; } };
+
+  // ---- the cursor ------------------------------------------------------------------
+  const cursor = $("#cursor");
+  let cursorAt = null;
+  function moveCursor(x, y, ms) {
+    cursor.style.transitionDuration = `${reduced ? 0 : ms}ms, .25s`;
+    cursor.style.transform = `translate(${x}px, ${y}px)`;
+    cursor.classList.add("show");
+    cursorAt = { x, y };
+  }
+  function hideCursor() { cursor.classList.remove("show"); hideSpot(); }
+  function center(el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, r }; }
+  function ripple(x, y) {
+    const r = document.createElement("div");
+    r.className = "ripple";
+    r.style.left = x + "px"; r.style.top = y + "px";
+    document.body.append(r);
+    setTimeout(() => r.remove(), 700);
+  }
+  const spot = $("#spot");
+  function showSpot(el) {
+    const r = el.getBoundingClientRect();
+    Object.assign(spot.style, { left: r.left - 4 + "px", top: r.top - 4 + "px", width: r.width + 8 + "px", height: r.height + 8 + "px" });
+    spot.classList.add("show");
+  }
+  function hideSpot() { spot.classList.remove("show"); }
+  function scrollTo(el) {
+    const layer = el.closest(".tw-layer");
+    if (!layer) return;
+    const r = el.getBoundingClientRect(), lr = layer.getBoundingClientRect();
+    if (r.top < lr.top + 20 || r.bottom > lr.bottom - 20) {
+      const k = devices.get(active)?.scale || 1;
+      layer.scrollTo({ top: layer.scrollTop + (r.top - lr.top - lr.height / 2 + r.height / 2) / k, behavior: reduced ? "auto" : "smooth" });
+    }
+  }
+
+  // ---- playback ----------------------------------------------------------------------
+  let mode = "play";
+  let at = 0;            // the step about to happen
+  let playing = false;
+  let token = 0;         // bumps to cancel whatever is animating
+  let speed = 1;
+  const speeds = [1, 1.5, 2, 0.75];
+  const wait = (ms, t) => new Promise((res) => setTimeout(res, reduced ? Math.min(ms, 150) : ms / speed)).then(() => t === token);
+
+  function setCaption(i) {
+    const s = steps[i];
+    $("#count").textContent = steps.length ? `${Math.min(i + 1, steps.length)} / ${steps.length}` : "—";
+    const cap = $("#caption");
+    if (!s) { cap.textContent = "End of the demo"; return; }
+    cap.textContent = s.caption || defaultCaption(s);
+    const scr = screens.get(s.screen);
+    if (s.detail || scr) {
+      const small = document.createElement("small");
+      small.textContent = s.detail || `${scr.title}${devices.size > 1 ? " · " + kindName[scr.device] : ""}`;
+      cap.append(small);
+    }
+    $$(".tick").forEach((t, j) => { t.classList.toggle("on", j === i); t.classList.toggle("done", j < i); });
+    $("#prevBtn").disabled = i <= 0;
+    $("#nextBtn").disabled = i >= steps.length;
+    history.replaceState(null, "", `#${i + 1}`);
+  }
+  function defaultCaption(s) {
+    return ({ click: "Click", type: `Type “${s.value || ""}”`, key: `Press ${s.value || "a key"}`, tab: "Switch tab", handoff: "Continue on the other device", navigate: "Go to the next page" })[s.action] || "Next";
+  }
+
+  // Put the demo at step i, before it happens: its screen, its caption, the cursor on its target.
+  function goTo(i, { animate = false } = {}) {
+    token++;
+    setPlaying(false);
+    hideEnd();
+    at = Math.max(0, Math.min(i, steps.length));
+    const s = steps[Math.min(at, steps.length - 1)];
+    if (s) {
+      // Show the right screen on every device, as it would be at this point.
+      for (const d of devices.values()) {
+        const last = [...steps.slice(0, at + 1)].reverse().find((x) => screens.get(x.screen)?.device === d.kind)
+          || steps.find((x) => screens.get(x.screen)?.device === d.kind);
+        const id = last ? last.screen : [...screens.values()].find((x) => x.device === d.kind)?.id;
+        if (id && d.current !== id) show(id, { animate });
+      }
+      show(at >= steps.length ? (steps[steps.length - 1].go && screens.has(steps[steps.length - 1].go) ? steps[steps.length - 1].go : s.screen) : s.screen, { animate });
+    }
+    setCaption(at);
+    requestAnimationFrame(placeCursorOnStep);
+  }
+
+  function placeCursorOnStep() {
+    if (mode !== "play") return;
+    const s = steps[at];
+    const el = s && findIn(screens.get(s.screen)?.device, s.target);
+    if (el) {
+      const c = center(el);
+      moveCursor(c.x, c.y, 0);
+      cursor.classList.toggle("touch", screens.get(s.screen).device === "mobile");
+      showSpot(el);
+    } else hideCursor();
+  }
+
+  function setPlaying(p) {
+    playing = p;
+    $("#playBtn").textContent = p ? "❚❚" : "▶";
+    $("#playBtn").setAttribute("aria-label", p ? "Pause" : "Play");
+  }
+
+  async function play() {
+    if (mode !== "play") enterPlay();
+    if (at >= steps.length) goTo(0);
+    hideStart();
+    setPlaying(true);
+    const t = ++token;
+    while (playing && t === token && at < steps.length) {
+      if (!(await runStep(at, t))) return;
+      at++;
+      setCaption(at);
+      if (at < steps.length && !(await wait(900, t))) return;
+    }
+    if (t === token && at >= steps.length) { setPlaying(false); hideCursor(); showEnd(); }
+  }
+  function pause() { token++; setPlaying(false); requestAnimationFrame(placeCursorOnStep); }
+
+  // Performs step i with the cursor. Resolves false if cancelled.
+  async function runStep(i, t) {
+    const s = steps[i];
+    const scr = screens.get(s.screen);
+    if (devices.get(scr.device).current !== s.screen) show(s.screen);
+    else focusDevice(scr.device);
+    setCaption(i);
+    const touch = scr.device === "mobile";
+    cursor.classList.toggle("touch", touch);
+    let el = findIn(scr.device, s.target);
+
+    if (s.action === "handoff") {
+      hideCursor();
+      const to = screens.get(s.go);
+      const label = $("#handoffText");
+      label.textContent = s.caption || `Continue on the ${kindName[to?.device] || "other device"}`;
+      $("#handoff").classList.add("show");
+      if (!(await wait(1100, t))) return false;
+      if (to) show(to.id);
+      $("#handoff").classList.remove("show");
+      return wait(500, t);
+    }
+    if (s.action === "tab" && scr.device === "web") {
+      const d = devices.get("web");
+      const to = screens.get(s.go);
+      const tabEl = to && $$(".tab", d.el).find((b) => d.tabs[+b.dataset.i] === to.tab);
+      if (tabEl) {
+        el = tabEl;
+      }
+    }
+    if (el) {
+      scrollTo(el);
+      if (!(await wait(250, t))) return false;
+      const c = center(el);
+      const from = cursorAt || { x: c.x - 120, y: c.y + 80 };
+      const dist = Math.hypot(c.x - from.x, c.y - from.y);
+      if (!cursor.classList.contains("show")) moveCursor(from.x, from.y, 0);
+      await new Promise((r) => requestAnimationFrame(r));
+      moveCursor(c.x, c.y, Math.max(350, Math.min(900, dist * 1.1)) / speed);
+      showSpot(el);
+      if (!(await wait(Math.max(380, Math.min(950, dist * 1.1)), t))) return false;
+      ripple(c.x, c.y);
+      if (el.classList.contains("tab")) { el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 500); }
+    } else hideCursor();
+
+    if (s.action === "type" && el) {
+      const field = el.matches("input,textarea,[contenteditable]") ? el : el.querySelector("input,textarea,[contenteditable]") || el;
+      field.focus?.({ preventScroll: true });
+      const text = String(s.value || "");
+      const isField = "value" in field;
+      let typed = isField ? "" : field.textContent = "";
+      for (const ch of text) {
+        typed += ch;
+        if (isField) field.value = typed; else field.textContent = typed;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        if (!(await wait(text.length > 40 ? 18 : 55, t))) return false;
+      }
+    } else if (el && el.matches?.("input[type=checkbox],input[type=radio]")) {
+      el.checked = !el.checked;
+    } else if (el && el.matches?.("input,textarea,select")) {
+      el.focus?.({ preventScroll: true });
+    }
+    if (s.action === "key") {
+      const k = $("#toast");
+      k.textContent = s.value || "Enter";
+      k.classList.add("show");
+      setTimeout(() => k.classList.remove("show"), 900);
+    }
+    if (s.go && screens.has(s.go) && s.go !== s.screen) {
+      if (!(await wait(s.action === "type" ? 300 : 260, t))) return false;
+      hideSpot();
+      const to = screens.get(s.go);
+      if (to.device !== scr.device) {
+        hideCursor();
+        $("#handoffText").textContent = `Continue on the ${kindName[to.device]}`;
+        $("#handoff").classList.add("show");
+        if (!(await wait(900, t))) return false;
+        $("#handoff").classList.remove("show");
+      }
+      show(s.go);
+      if (!(await wait(350, t))) return false;
+    } else {
+      if (!(await wait(300, t))) return false;
+      hideSpot();
+    }
+    return true;
+  }
+
+  function next() {
+    if (at >= steps.length) return;
+    if (playing) { pause(); }
+    const t = ++token;
+    const i = at;
+    runStep(i, t).then((ok) => {
+      if (!ok || t !== token) return;
+      at = i + 1;
+      setCaption(at);
+      if (at >= steps.length) { hideCursor(); showEnd(); } else placeCursorOnStep();
+    });
+  }
+  function prev() { goTo(Math.max(0, at - 1), { animate: true }); }
+
+  // ---- explore -------------------------------------------------------------------------
+  const backStack = [];
+  function enterExplore() {
+    token++;
+    setPlaying(false);
+    hideStart(); hideEnd(); hideCursor();
+    mode = "explore";
+    document.body.classList.add("explore");
+    setModeButtons();
+    const scr = screens.get(devices.get(active)?.current || firstScreen);
+    setExploreCaption(scr);
+    toast("Click around. Highlighted areas lead somewhere.");
+    flashHints();
+  }
+  function enterPlay() {
+    mode = "play";
+    document.body.classList.remove("explore");
+    setModeButtons();
+    goTo(at);
+  }
+  function setModeButtons() {
+    $$(".modes button").forEach((b) => { const on = b.dataset.mode === mode; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
+  }
+  function setExploreCaption(scr) {
+    $("#count").textContent = "Explore";
+    const cap = $("#caption");
+    cap.textContent = scr ? scr.title : "";
+    const small = document.createElement("small");
+    small.textContent = [scr?.url, devices.size > 1 ? kindName[scr?.device] : ""].filter(Boolean).join(" · ") || "Click what’s highlighted to move on";
+    cap.append(small);
+    $("#backBtn").disabled = !backStack.length;
+  }
+  function navigate(id, { push = true } = {}) {
+    const from = devices.get(active)?.current;
+    if (push && from && from !== id) backStack.push(from);
+    show(id);
+    setExploreCaption(screens.get(id));
+  }
+  function back() {
+    const id = backStack.pop();
+    if (id) { show(id); setExploreCaption(screens.get(id)); }
+    else toast("This is where the demo starts.");
+  }
+
+  // A click inside a screen: in explore mode it follows data-go, or the recorded step for that element.
+  function onScreenClick(e, d) {
+    const target = e.composedPath()[0];
+    if (!(target instanceof Element)) return;
+    if (mode !== "explore") {
+      e.preventDefault(); e.stopPropagation();
+      if (!$("#start").hidden) return;
+      // Clicking the screen during playback: offer to explore.
+      if (!playing) toast("Press ▶ to continue, or E to explore.");
+      return;
+    }
+    focusDevice(d.kind);
+    const link = target.closest("a[href]");
+    if (link) e.preventDefault();
+    const go = target.closest("[data-go]");
+    let to = go?.dataset.go;
+    if (to === "back") { e.preventDefault(); return back(); }
+    if (!to) {
+      // A recorded step on this screen whose target is (or holds) what was clicked.
+      const cur = d.current;
+      for (const s of steps) {
+        if (s.screen !== cur || !s.go || !s.target) continue;
+        const el = findIn(d.kind, s.target);
+        if (el && (el === target || el.contains(target))) { to = s.go; break; }
+      }
+    }
+    if (to && screens.has(to)) {
+      e.preventDefault();
+      const c = center(target);
+      ripple(c.x, c.y);
+      setTimeout(() => navigate(to), 120);
+    } else if (!target.closest("input,textarea,select,label,[contenteditable]")) {
+      flashHints();
+    }
+  }
+  let hintTimer;
+  function flashHints() {
+    if (hints) return;
+    const layer = currentLayer();
+    if (!layer) return;
+    layer.classList.add("tw-hint");
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => !hints && $$(".tw-layer", document).length >= 0 && devices.forEach((d) => $$(".tw-layer", d.root).forEach((l) => l.classList.remove("tw-hint"))), 1100);
+  }
+  function toggleHints() {
+    hints = !hints;
+    $("#hotspotsBtn").classList.toggle("on", hints);
+    devices.forEach((d) => $$(".tw-layer", d.root).forEach((l) => l.classList.toggle("tw-hint", hints)));
+  }
+
+  // ---- panels, cards, toasts ---------------------------------------------------------
+  function refreshPanel() {
+    const p = $("#panel");
+    if (p.hidden) return;
+    const groups = order.map((k) => {
+      const list = [...screens.values()].filter((s) => s.device === k);
+      return `<h3>${order.length > 1 ? kindName[k] : "Screens"} · ${list.length}</h3>` + list.map((s) =>
+        `<button class="screen-item${devices.get(k).current === s.id ? " on" : ""}" data-id="${esc(s.id)}"><b>${esc(s.title)}</b><span>${esc(s.url || s.tab || s.id)}</span></button>`).join("");
+    });
+    p.innerHTML = groups.join("");
+    $$(".screen-item", p).forEach((b) => b.addEventListener("click", () => {
+      if (mode !== "explore") enterExplore();
+      navigate(b.dataset.id);
+    }));
+  }
+  function togglePanel(force) {
+    const p = $("#panel");
+    p.hidden = force === undefined ? !p.hidden : !force;
+    $("#screensBtn").classList.toggle("on", !p.hidden);
+    refreshPanel();
+  }
+  let toastTimer;
+  function toast(text) {
+    const t = $("#toast");
+    t.textContent = text;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+  }
+  function hideStart() { $("#start").hidden = true; }
+  function showEnd() { $("#end").hidden = false; }
+  function hideEnd() { $("#end").hidden = true; }
+
+  // Timeline: one tick per step.
+  const tip = $("#tip");
+  $("#timeline").innerHTML = steps.map((s, i) => `<div class="tick t-${screens.get(s.screen).device}" role="listitem" data-i="${i}" aria-label="Step ${i + 1}: ${esc(s.caption || defaultCaption(s))}"></div>`).join("");
+  $$(".tick").forEach((t) => {
+    t.addEventListener("click", () => { hideStart(); if (mode !== "play") enterPlay(); goTo(+t.dataset.i, { animate: true }); });
+    t.addEventListener("mouseenter", () => {
+      const s = steps[+t.dataset.i];
+      const r = t.getBoundingClientRect();
+      tip.textContent = `${+t.dataset.i + 1}. ${s.caption || defaultCaption(s)}`;
+      tip.style.left = r.left + r.width / 2 + "px";
+      tip.style.top = r.top - 8 + "px";
+      tip.classList.add("show");
+    });
+    t.addEventListener("mouseleave", () => tip.classList.remove("show"));
+  });
+
+  // ---- wiring ------------------------------------------------------------------------
+  $("#playBtn").addEventListener("click", () => (playing ? pause() : play()));
+  $("#nextBtn").addEventListener("click", next);
+  $("#prevBtn").addEventListener("click", prev);
+  $("#restartBtn").addEventListener("click", () => { goTo(0, { animate: true }); play(); });
+  $("#speedBtn").addEventListener("click", () => { speed = speeds[(speeds.indexOf(speed) + 1) % speeds.length]; $("#speedBtn").textContent = speed + "×"; });
+  $$(".modes button").forEach((b) => b.addEventListener("click", () => (b.dataset.mode === "explore" ? enterExplore() : (hideStart(), enterPlay()))));
+  $("#startPlay").addEventListener("click", () => { hideStart(); play(); });
+  $("#startExplore").addEventListener("click", enterExplore);
+  $("#endReplay").addEventListener("click", () => { hideEnd(); goTo(0); play(); });
+  $("#endExplore").addEventListener("click", enterExplore);
+  $("#backBtn").addEventListener("click", back);
+  $("#resumeBtn").addEventListener("click", enterPlay);
+  $("#screensBtn").addEventListener("click", () => togglePanel());
+  $("#hotspotsBtn").addEventListener("click", toggleHints);
+  $("#helpBtn").addEventListener("click", () => { $("#help").hidden = !$("#help").hidden; });
+  $("#help").addEventListener("click", () => ($("#help").hidden = true));
+
+  addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const inField = e.composedPath()[0]?.closest?.("input,textarea,select,[contenteditable]");
+    if (inField && mode === "explore") return;
+    const k = e.key;
+    if (k === " ") { e.preventDefault(); if (mode !== "play") enterPlay(); hideStart(); playing ? pause() : play(); }
+    else if (k === "ArrowRight") { e.preventDefault(); if (mode === "play") { hideStart(); next(); } }
+    else if (k === "ArrowLeft") { e.preventDefault(); if (mode === "play") prev(); else back(); }
+    else if (k === "e" || k === "E") enterExplore();
+    else if (k === "p" || k === "P") { hideStart(); enterPlay(); }
+    else if (k === "h" || k === "H") toggleHints();
+    else if (k === "s" || k === "S") togglePanel();
+    else if (k === "?") $("#help").hidden = !$("#help").hidden;
+    else if (k === "Home") { hideStart(); goTo(0, { animate: true }); }
+    else if (k === "Escape") { togglePanel(false); $("#help").hidden = true; }
+  });
+
+  // ---- start -------------------------------------------------------------------------
+  layout();
+  if (!screens.size) {
+    $("#startSummary").textContent = "This demo has no screens.";
+    $("#startPlay").disabled = $("#startExplore").disabled = true;
+    return;
+  }
+  for (const d of devices.values()) {
+    const first = steps.find((s) => screens.get(s.screen).device === d.kind)?.screen || [...screens.values()].find((s) => s.device === d.kind).id;
+    show(first, { animate: false });
+  }
+  const fromHash = parseInt(location.hash.slice(1), 10);
+  if (fromHash > 0 && fromHash <= steps.length) { hideStart(); goTo(fromHash - 1); }
+  else { show(firstScreen, { animate: false }); setCaption(0); }
+})();
+</script>
+</body>
+</html>
