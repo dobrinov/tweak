@@ -53,7 +53,16 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         width.target = self
         width.action = #selector(widthChanged(_:))
         let gif = NSStackView(views: [fps, width])
-        rows.append(row("GIFs", "Frame rate and largest width. Clicks show as rings.", gif))
+        rows.append(row("GIFs", "Frame rate and largest width.", gif))
+        let clicks = NSButton(checkboxWithTitle: "Show clicks and drags", target: self, action: #selector(showClicksChanged(_:)))
+        clicks.state = Recorder.showClicks ? .on : .off
+        let keys = NSButton(checkboxWithTitle: "Show keys pressed", target: self, action: #selector(showKeysChanged(_:)))
+        keys.state = Recorder.showKeys ? .on : .off
+        let show = NSStackView(views: [clicks, keys])
+        show.orientation = .vertical
+        show.alignment = .leading
+        show.spacing = 4
+        rows.append(row("In recordings", "Drawn into the GIF: a ring where you click, and the keys you press at the bottom.", show))
 
         let login = NSButton(checkboxWithTitle: "Start Tweak when you log in", target: self, action: #selector(loginChanged(_:)))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -142,6 +151,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     @objc private func folderChanged(_ p: NSPopUpButton) { UserDefaults.standard.set(p.titleOfSelectedItem, forKey: "saveFolder") }
     @objc private func fpsChanged(_ p: NSPopUpButton) { UserDefaults.standard.set(Int(p.titleOfSelectedItem?.split(separator: " ").first ?? "15"), forKey: "gifFPS") }
+    @objc private func showClicksChanged(_ b: NSButton) { UserDefaults.standard.set(b.state == .on, forKey: "gifShowClicks") }
+    @objc private func showKeysChanged(_ b: NSButton) { UserDefaults.standard.set(b.state == .on, forKey: "gifShowKeys") }
     @objc private func widthChanged(_ p: NSPopUpButton) { UserDefaults.standard.set(Int(p.titleOfSelectedItem?.split(separator: " ").first ?? "800"), forKey: "gifWidth") }
 
     @objc private func loginChanged(_ b: NSButton) {

@@ -2,6 +2,7 @@ import AppKit
 import CoreImage
 import ScreenCaptureKit
 import UniformTypeIdentifiers
+import Carbon.HIToolbox
 
 /// Records a part of the screen to a GIF. Frames go to a temp folder as PNGs while
 /// recording (ScreenCaptureKit only sends a frame when something changed, so each
@@ -20,8 +21,16 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private let folder: URL
     private var frames: [(url: URL, time: Double)] = []
     private var startTime: Double?
-    private var clicks: [(point: CGPoint, time: Double)] = []
-    private var clickMonitor: Any?
+    private var clicks: [(point: CGPoint, time: Double, right: Bool)] = []
+    private var pressed: CGPoint?            // the left button is down here (a drag shows as a trail)
+    private var keys = KeyCast()
+    private var monitors: [Any] = []
+    private var lastRaw: CGImage?            // the last frame from the screen, to redraw overlays on
+    private var lastFrameTime: Double = 0
+    private var overlayShown = false         // the last frame written had an overlay on it
+    private var ticker: DispatchSourceTimer?
+    private var mouse: DispatchSourceTimer?
+    private var wasLeft = false, wasRight = false
     private var outSize = CGSize.zero
     private var started = Date()
     private var tick: Timer?
@@ -33,6 +42,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     var fps: Int { max(5, min(30, UserDefaults.standard.integer(forKey: "gifFPS").nonZero ?? 15)) }
     var maxWidth: Int { UserDefaults.standard.integer(forKey: "gifWidth").nonZero ?? 800 }
+
+    /// Both on unless turned off in Settings.
+    static var showClicks: Bool { UserDefaults.standard.object(forKey: "gifShowClicks") as? Bool ?? true }
+    static var showKeys: Bool { UserDefaults.standard.object(forKey: "gifShowKeys") as? Bool ?? true }
 
     init(rect: CGRect, app: String) {
         self.rect = rect.integral
@@ -86,13 +99,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let h = RecordingHUD(below: frame) { [weak self] in self?.stop() }
         hud = h
 
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
-            guard let self else { return }
-            let p = Geometry.quartz(NSEvent.mouseLocation)
-            let t = CACurrentMediaTime()
-            self.queue.async { self.clicks.append((p, t)) }
-            _ = e
-        }
+        watchInput()
         tick = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self else { return }
             let elapsed = Date().timeIntervalSince(self.started)
@@ -102,10 +109,78 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    /// Clicks and drags (read straight from the mouse, which needs no event delivery or
+    /// permission), and key presses from every app (global) and from Tweak itself (local).
+    private func watchInput() {
+        if Recorder.showClicks { watchMouse() }
+        if Recorder.showKeys {
+            let handle: (NSEvent) -> Void = { [weak self] e in
+                guard let self else { return }
+                let t = CACurrentMediaTime()
+                let code = e.keyCode, flags = e.modifierFlags, chars = e.characters, plain = e.charactersIgnoringModifiers
+                self.queue.async {
+                    self.keys.add(code: code, flags: flags, characters: chars, plain: plain, at: t)
+                    self.redrawNow(t)
+                }
+            }
+            if let m = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: handle) { monitors.append(m) }
+            if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { handle($0); return $0 }) { monitors.append(m) }
+        }
+
+        // The screen only sends a frame when it changes, so keep frames coming while an
+        // overlay is showing, fading or has just gone.
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        let interval = 1.0 / Double(fps)
+        timer.schedule(deadline: .now() + interval, repeating: interval)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let now = CACurrentMediaTime()
+            if self.hasOverlay(now) || self.overlayShown, now - self.lastFrameTime >= interval * 0.9 { self.redrawNow(now) }
+        }
+        timer.resume()
+        ticker = timer
+    }
+
+    /// Looks at the mouse buttons 120 times a second: a press is a click ring, a held left
+    /// button a dot that follows the pointer. Mouse event monitors miss clicks in other apps
+    /// while Tweak isn't active, so they aren't used for this.
+    private func watchMouse() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 1.0 / 120)
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.stopping, let p = CGEvent(source: nil)?.location else { return }
+            let left = CGEventSource.buttonState(.combinedSessionState, button: .left)
+            let right = CGEventSource.buttonState(.combinedSessionState, button: .right)
+            let t = CACurrentMediaTime()
+            var changed = false
+            if left && !self.wasLeft { self.clicks.append((p, t, false)); changed = true }
+            if right && !self.wasRight { self.clicks.append((p, t, true)); changed = true }
+            // A drag just moves the dot: the frame timer redraws it while it shows.
+            if left { self.pressed = p }
+            if !left, self.pressed != nil { self.pressed = nil; changed = true }
+            self.wasLeft = left
+            self.wasRight = right
+            if changed { self.redrawNow(t) }
+        }
+        timer.resume()
+        mouse = timer
+    }
+
+    /// Writes the last screen frame again with the overlays as they are now (on `queue`).
+    private func redrawNow(_ now: Double) {
+        guard !stopping, let raw = lastRaw else { return }
+        write(raw, now: now)
+    }
+
+    private func hasOverlay(_ now: Double) -> Bool {
+        pressed != nil || clicks.contains { now - $0.time < 0.6 } || keys.visible(at: now)
+    }
+
     private func hideChrome() {
         tick?.invalidate()
-        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
-        clickMonitor = nil
+        for m in monitors { NSEvent.removeMonitor(m) }
+        monitors = []
+        queue.async { self.ticker?.cancel(); self.ticker = nil; self.mouse?.cancel(); self.mouse = nil }
         border?.orderOut(nil)
         hud?.close()
     }
@@ -120,34 +195,73 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let now = CACurrentMediaTime()
         if startTime == nil { startTime = now }
         guard let image = ci.createCGImage(CIImage(cvPixelBuffer: pixels), from: CGRect(origin: .zero, size: outSize)) else { return }
-        let drawn = drawClicks(on: image, now: now) ?? image
+        lastRaw = image
+        write(image, now: now)
+    }
+
+    private func write(_ image: CGImage, now: Double) {
+        let overlay = hasOverlay(now)
+        let drawn = overlay ? (drawOverlays(on: image, now: now) ?? image) : image
+        overlayShown = overlay
+        lastFrameTime = now
         let url = folder.appendingPathComponent(String(format: "%05d.png", frames.count))
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
         CGImageDestinationAddImage(dest, drawn, nil)
         if CGImageDestinationFinalize(dest) { frames.append((url, now - (startTime ?? now))) }
     }
 
-    /// Clicks show as a ring for half a second, drawn into the frame itself.
-    private func drawClicks(on image: CGImage, now: Double) -> CGImage? {
+    /// Drawn into the frame itself: a ring for each click (orange, or blue for a right
+    /// click) for half a second, a dot while the button is held, and the keys pressed.
+    private func drawOverlays(on image: CGImage, now: Double) -> CGImage? {
         clicks.removeAll { now - $0.time > 0.6 }
-        guard !clicks.isEmpty,
-              let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+        guard let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let sx = CGFloat(image.width) / rect.width, sy = CGFloat(image.height) / rect.height
+        let h = CGFloat(image.height)
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: h))
+        let sx = CGFloat(image.width) / rect.width, sy = h / rect.height
+        func local(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - rect.minX) * sx, y: h - (p.y - rect.minY) * sy) }
+
+        if let p = pressed {
+            let c = local(p), r = 9 * sx
+            ctx.setFillColor(Theme.accent.withAlphaComponent(0.35).cgColor)
+            ctx.setStrokeColor(Theme.accent.cgColor)
+            ctx.setLineWidth(2 * sx)
+            let dot = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
+            ctx.fillEllipse(in: dot)
+            ctx.strokeEllipse(in: dot)
+        }
         for c in clicks {
             let age = CGFloat((now - c.time) / 0.6)
-            let x = (c.point.x - rect.minX) * sx
-            let y = CGFloat(image.height) - (c.point.y - rect.minY) * sy
+            let p = local(c.point)
             let r = (14 + 16 * age) * sx
-            ctx.setStrokeColor(Theme.accent.withAlphaComponent(1 - age * 0.8).cgColor)
-            ctx.setFillColor(Theme.accent.withAlphaComponent(0.18 * (1 - age)).cgColor)
+            let color = c.right ? NSColor.systemBlue : Theme.accent
+            ctx.setStrokeColor(color.withAlphaComponent(1 - age * 0.8).cgColor)
+            ctx.setFillColor(color.withAlphaComponent(0.18 * (1 - age)).cgColor)
             ctx.setLineWidth(3 * sx)
-            let circle = CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)
+            let circle = CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
             ctx.fillEllipse(in: circle)
             ctx.strokeEllipse(in: circle)
         }
+        if let (text, alpha) = keys.current(at: now) { drawKeys(text, alpha: alpha, in: ctx, width: CGFloat(image.width), scale: sx) }
         return ctx.makeImage()
+    }
+
+    /// A dark pill near the bottom of the frame, like a keycast.
+    private func drawKeys(_ text: String, alpha: CGFloat, in ctx: CGContext, width: CGFloat, scale: CGFloat) {
+        let size = max(12, min(22, 18 * scale))
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: .semibold),
+                                                    .foregroundColor: NSColor.white.withAlphaComponent(alpha)]
+        let str = NSAttributedString(string: text, attributes: attrs)
+        let ts = str.size()
+        let padX = size * 0.8, padY = size * 0.45
+        let box = CGRect(x: (width - ts.width) / 2 - padX, y: size * 1.2, width: ts.width + padX * 2, height: ts.height + padY * 2)
+        let g = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = g
+        NSColor(white: 0.08, alpha: 0.82 * alpha).setFill()
+        NSBezierPath(roundedRect: box, xRadius: box.height / 2.6, yRadius: box.height / 2.6).fill()
+        str.draw(at: CGPoint(x: box.minX + padX, y: box.minY + padY))
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -215,12 +329,20 @@ final class BorderView: NSView {
 
 /// Timer and Stop button under the recorded area.
 final class RecordingHUD {
-    private let panel: NSPanel
+    /// Never key, so a click on Stop goes straight to it whatever app is active.
+    private final class Panel: NSPanel {
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+    }
+    private let panel: Panel
     private let time = NSTextField(labelWithString: "0:00.0")
 
     init(below area: NSRect, onStop: @escaping () -> Void) {
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 44), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
-        panel.level = .statusBar
+        panel = Panel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 44), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        // Above the red border and anything else floating, like the Record bar before it.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.ignoresMouseEvents = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -238,9 +360,9 @@ final class RecordingHUD {
         let hint = NSTextField(labelWithString: Hotkeys.shared.shortcut(for: .record)?.display ?? "")
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = NSColor(white: 0.7, alpha: 1)
-        let stop = ActionButton(title: "Stop", handler: onStop)
-        stop.bezelColor = .systemRed
-        stop.controlSize = .regular
+        // A Pill, not an NSButton: it acts on mouse up itself, with no tracking loop that a
+        // panel in an inactive app can lose.
+        let stop = Pill("Stop", style: .primary, symbol: "stop.fill", size: .small, onClick: onStop)
         let row = NSStackView(views: [dot, time, hint, stop])
         row.spacing = 10
         row.edgeInsets = NSEdgeInsets(top: 6, left: 14, bottom: 6, right: 8)
@@ -269,4 +391,81 @@ final class RecordingHUD {
     }
 
     func close() { panel.orderOut(nil) }
+}
+
+/// What the keycast in a recording says: typing runs together ("hello"), shortcuts and
+/// special keys show as symbols ("⌘S", "⇥", "↵"). It fades a moment after the last key.
+struct KeyCast {
+    private(set) var text = ""
+    private var last: Double = -10
+    private var typing = false
+
+    static let hold = 1.4, fade = 0.4
+
+    mutating func add(code: UInt16, flags: NSEvent.ModifierFlags, characters: String?, plain: String?, at t: Double) {
+        let mods = flags.intersection([.command, .option, .control])
+        let special = KeyCast.special[Int(code)]
+        let fresh = t - last > KeyCast.hold
+        if mods.isEmpty, special == nil, let c = characters, !c.isEmpty, c.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+            // Ordinary typing (⇧ included, it's in the characters already).
+            // A space on its own would be invisible.
+            text = typing && !fresh ? text + c : (c == " " ? "␣" : c)
+            typing = true
+        } else {
+            var s = ""
+            if flags.contains(.control) { s += "⌃" }
+            if flags.contains(.option) { s += "⌥" }
+            if flags.contains(.shift) && (special != nil || !mods.isEmpty) { s += "⇧" }
+            if flags.contains(.command) { s += "⌘" }
+            s += special ?? (Int(code) == kVK_Space ? "Space" : plain?.uppercased() ?? Shortcut.keyName(UInt32(code)))
+            // A run of the same kind of key reads better side by side: ⌘C ⌘V, ↓↓↓.
+            text = fresh || typing ? s : text + (special != nil && mods.isEmpty ? "" : " ") + s
+            typing = false
+        }
+        if text.count > 28 { text = "…" + text.suffix(27) }
+        last = t
+    }
+
+    func visible(at t: Double) -> Bool { !text.isEmpty && t - last < KeyCast.hold + KeyCast.fade }
+
+    func current(at t: Double) -> (String, CGFloat)? {
+        guard visible(at: t) else { return nil }
+        let age = t - last
+        let alpha = age <= KeyCast.hold ? 1 : CGFloat(1 - (age - KeyCast.hold) / KeyCast.fade)
+        return (text, alpha)
+    }
+
+    private static let special: [Int: String] = [
+        kVK_Return: "↵", kVK_ANSI_KeypadEnter: "⌤", kVK_Tab: "⇥", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
+        kVK_Escape: "esc", kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
+        kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
+        kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6",
+        kVK_F7: "F7", kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12",
+    ]
+}
+
+extension Recorder {
+    /// TWEAK_PREVIEW: a frame with a click, a held button and the keycast drawn on it.
+    static func renderPreview(to folder: String) {
+        let r = Recorder(rect: CGRect(x: 0, y: 0, width: 700, height: 450), app: "Preview")
+        guard let ctx = CGContext(data: nil, width: 700, height: 450, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else { return }
+        ctx.setFillColor(NSColor(white: 0.93, alpha: 1).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: 700, height: 450))
+        guard let blank = ctx.makeImage() else { return }
+        let now = 100.0
+        r.clicks = [(CGPoint(x: 200, y: 150), now - 0.15, false), (CGPoint(x: 520, y: 120), now - 0.3, true)]
+        r.pressed = CGPoint(x: 360, y: 260)
+        for (code, flags, chars) in [(kVK_ANSI_H, NSEvent.ModifierFlags(), "h"), (kVK_ANSI_I, [], "i"), (kVK_Space, [], " "), (kVK_ANSI_T, [], "t")] {
+            r.keys.add(code: UInt16(code), flags: flags, characters: chars, plain: chars, at: now - 0.5)
+        }
+        r.keys.add(code: UInt16(kVK_ANSI_S), flags: .command, characters: "s", plain: "s", at: now - 0.2)
+        r.keys.add(code: UInt16(kVK_ANSI_Z), flags: [.command, .shift], characters: "z", plain: "z", at: now - 0.1)
+        for (name, image) in [("recording-overlays", r.drawOverlays(on: blank, now: now))] {
+            guard let image, let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: folder).appendingPathComponent("\(name).png") as CFURL,
+                                                                         UTType.png.identifier as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(dest, image, nil)
+            CGImageDestinationFinalize(dest)
+        }
+    }
 }

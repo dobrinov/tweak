@@ -261,6 +261,11 @@ enum Browser {
          "com.microsoft.edgemac", "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "org.chromium.Chromium", "com.operasoftware.Opera"].contains(id)
     }
 
+    static func isBrowser(_ id: String) -> Bool {
+        isChromium(id) || ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition",
+                           "app.zen-browser.zen", "com.kagi.kagimacOS"].contains(id)
+    }
+
     /// Fallback when the accessibility tree doesn't carry the URL: ask the browser (needs Automation permission once).
     static func activeTabURL(bundleId: String) -> String? {
         let script: String

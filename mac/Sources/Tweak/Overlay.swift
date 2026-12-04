@@ -40,6 +40,8 @@ final class KeyWindow: NSWindow {
 /// The see-through layer over every screen while you pick something.
 final class Overlay {
     static var current: Overlay?
+    /// Called when picking starts or ends, or Comment/Ask flips, so the menu bar icon can follow.
+    static var onChange: (() -> Void)?
 
     let purpose: PickPurpose
     var ask: Bool
@@ -72,6 +74,7 @@ final class Overlay {
         let o = Overlay(purpose: purpose, completion: completion)
         current = o
         o.show()
+        onChange?()
     }
 
     init(purpose: PickPurpose, completion: @escaping (PickResult?) -> Void) {
@@ -119,6 +122,7 @@ final class Overlay {
         for w in windows { w.orderOut(nil) }
         windows = []
         if Overlay.current === self { Overlay.current = nil }
+        Overlay.onChange?()
         completion(result)
     }
 
@@ -159,14 +163,27 @@ final class Overlay {
         hover(at: Geometry.quartz(NSEvent.mouseLocation))
     }
 
+    /// One level up or down. Wrappers the same size as what's highlighted are skipped,
+    /// so every step changes the box you see.
     func walk(up: Bool) {
         guard let top = stack.last else { return }
+        let start = Inspector.frame(top)
         if up {
-            guard let p = Inspector.parent(top), Inspector.string(p, kAXRoleAttribute) != "AXWindow" else { return }
-            stack.append(p)
+            var cur = top, added = 0
+            repeat {
+                guard let p = Inspector.parent(cur), Inspector.string(p, kAXRoleAttribute) != "AXWindow" else { break }
+                stack.append(p)
+                added += 1
+                cur = p
+            } while Inspector.frame(cur) == start && added < 12
+            // Nothing bigger above it: stay where we were.
+            if Inspector.frame(cur) == start { stack.removeLast(added); return }
         } else {
             guard stack.count > 1 else { return }
             stack.removeLast()
+            while stack.count > 1, let f = Inspector.frame(stack[stack.count - 1]), let below = Inspector.frame(stack[stack.count - 2]), f == below {
+                stack.removeLast()
+            }
         }
         if let el = stack.last {
             highlight = Inspector.frame(el)
@@ -247,12 +264,13 @@ final class Overlay {
     func setAsk(_ value: Bool) {
         ask = value
         cursor.set()
+        Overlay.onChange?()
         toolbar?.refresh()
         redraw()
     }
 
     var hint: String {
-        var parts = ["Click anything", "drag for an area", "W window", "F whole screen", "↑↓ parent / child"]
+        var parts = ["Click anything", "drag for an area", "W window", "F whole screen", "↑↓ or scroll: parent / child"]
         if case .comment = purpose { parts.append("⇥ \(ask ? "Ask" : "Edit")") }
         parts.append("esc")
         return "\(purpose.verb):  " + parts.joined(separator: "  ·  ")
@@ -294,6 +312,26 @@ final class OverlayView: NSView {
     override func mouseUp(with e: NSEvent) { overlay?.mouseUp(at: global(e)) }
     override func rightMouseDown(with e: NSEvent) { overlay?.finish(nil) }
     override func keyDown(with e: NSEvent) { overlay?.key(e) }
+
+    /// Scrolling walks the hierarchy like ↑/↓: away from you is the parent, towards you
+    /// the child. A trackpad needs a little travel per step; momentum is ignored.
+    private var scrolled: CGFloat = 0
+    override func scrollWheel(with e: NSEvent) {
+        guard let overlay, e.momentumPhase.isEmpty else { return }
+        if e.phase == .began { scrolled = 0 }
+        let away = e.isDirectionInvertedFromDevice ? -e.scrollingDeltaY : e.scrollingDeltaY
+        guard away != 0 else { return }
+        if !e.hasPreciseScrollingDeltas {          // a mouse wheel: one notch, one level
+            overlay.walk(up: away > 0)
+            return
+        }
+        if (scrolled > 0) != (away > 0) { scrolled = 0 }  // changed direction
+        scrolled += away
+        while abs(scrolled) >= 18 {
+            overlay.walk(up: scrolled > 0)
+            scrolled -= scrolled > 0 ? 18 : -18
+        }
+    }
 
     /// A Quartz global rect in this view's coordinates.
     private func local(_ r: CGRect) -> NSRect {
@@ -431,7 +469,7 @@ final class PickToolbar {
         }
         views.append(PickToolbar.divider())
         views.append(label("Click or drag", size: 12.5, color: Theme.text2))
-        views.append(PickToolbar.key("↑↓", "parent / child"))
+        views.append(PickToolbar.key("↑↓ / scroll", "parent / child"))
         views.append(PickToolbar.divider())
         let w = Pill("Window", style: .plain, shortcut: "W", size: .small) { [weak overlay] in overlay?.toggleWindowMode() }
         w.toolTip = "Pick a whole window: click this, then the window (or press W over it)"

@@ -153,6 +153,9 @@ final class ActionButton: NSButton {
     }
     required init?(coder: NSCoder) { fatalError() }
     @objc private func fire() { handler() }
+    /// These sit in panels that never activate Tweak: the first click has to count,
+    /// even while another app is in front (Stop while recording, the buttons on a card).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 final class HoverView: NSView {

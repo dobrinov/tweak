@@ -167,6 +167,7 @@ final class Composer: NSObject, NSTextViewDelegate {
         // Bottom row.
         modeSwitch.selected = ask ? 1 : 0
         modeSwitch.onChange = { [weak self] i in
+            self?.modeChosen = true
             self?.ask = i == 1
             self?.updateState()
         }
@@ -337,7 +338,25 @@ final class Composer: NSObject, NSTextViewDelegate {
             target = .none
             projectPopup.selectItem(at: auto == nil ? 0 : 1)
         }
+        matchModeToProject()
         updateState()
+    }
+
+    /// Without a project there is nothing to edit, so the box switches to Ask. It goes
+    /// back to Edit when a project turns up (the localhost lookup answers, or you pick a
+    /// folder), unless you chose the mode yourself.
+    private var modeChosen = false
+    private var autoAsk = false
+    private func matchModeToProject() {
+        if target == .none, !ask, !modeChosen {
+            ask = true
+            autoAsk = true
+            modeSwitch.selected = 1
+        } else if target != .none, ask, autoAsk {
+            ask = false
+            autoAsk = false
+            modeSwitch.selected = 0
+        }
     }
 
     @objc private func projectChanged() {
@@ -350,6 +369,8 @@ final class Composer: NSObject, NSTextViewDelegate {
             case .none: Store.shared.setProject("", forApp: picked.bundleId)
             case .auto: break
             }
+            modeChosen = false   // picking "No project" means Ask; picking a folder means Edit again
+            matchModeToProject()
             updateState()
             return
         }
@@ -374,6 +395,7 @@ final class Composer: NSObject, NSTextViewDelegate {
         } else {
             fillProjects(auto: targets.first { if case .auto = $0 { return true } else { return false } } ?? nil)
         }
+        matchModeToProject()
         updateState()
         panel.makeKeyAndOrderFront(nil)
     }
@@ -411,6 +433,8 @@ final class Composer: NSObject, NSTextViewDelegate {
             return true
         }
         if selector == #selector(NSResponder.insertTab(_:)) {
+            modeChosen = true
+            autoAsk = false
             setMode(ask: !ask)
             return true
         }
@@ -424,6 +448,8 @@ final class Composer: NSObject, NSTextViewDelegate {
     /// Turns this comment into the request to add the dev helper to the app.
     private func askForHelper() {
         textView.string = PageHelper.installRequest
+        modeChosen = true
+        autoAsk = false
         setMode(ask: false)
         panel.makeFirstResponder(textView)
     }

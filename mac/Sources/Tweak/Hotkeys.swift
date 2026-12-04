@@ -52,7 +52,7 @@ struct Shortcut: Codable, Equatable {
 }
 
 enum Action: String, CaseIterable, Codable {
-    case comment, ask, screenshot, record, repeatArea
+    case comment, ask, screenshot, record, repeatArea, demo
 
     var title: String {
         switch self {
@@ -61,6 +61,7 @@ enum Action: String, CaseIterable, Codable {
         case .screenshot: return "Screenshot"
         case .record: return "Record GIF · start / stop"
         case .repeatArea: return "Screenshot the last area again"
+        case .demo: return "Record a demo · start / finish"
         }
     }
 
@@ -71,6 +72,7 @@ enum Action: String, CaseIterable, Codable {
         case .screenshot: return "Area, window, element or whole screen"
         case .record: return "Press again to stop"
         case .repeatArea: return "Same region, no dragging: handy for before and after"
+        case .demo: return "Click through your app; Claude builds a clickable prototype of it"
         }
     }
 
@@ -82,6 +84,7 @@ enum Action: String, CaseIterable, Codable {
         case .screenshot: return Shortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: mods)
         case .record: return Shortcut(keyCode: UInt32(kVK_ANSI_G), modifiers: mods)
         case .repeatArea: return Shortcut(keyCode: UInt32(kVK_ANSI_R), modifiers: mods)
+        case .demo: return Shortcut(keyCode: UInt32(kVK_ANSI_D), modifiers: mods)
         }
     }
 }

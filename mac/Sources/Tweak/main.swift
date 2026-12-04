@@ -17,10 +17,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let dir = ProcessInfo.processInfo.environment["TWEAK_PREVIEW"] {
             Composer.renderPreviews(to: dir)
             PickToolbar.renderPreviews(to: dir)
+            Recorder.renderPreview(to: dir)
             exit(0)
         }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = Self.pinImage()
+        Overlay.onChange = { [weak self] in self?.updateIcon() }
         statusItem.button?.imagePosition = .imageLeading
         let menu = NSMenu()
         menu.delegate = self
@@ -39,16 +41,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// tweak://comment, tweak://ask, tweak://screenshot, tweak://record, tweak://repeat, tweak://settings
-    /// (for launchers like Raycast or Alfred, and scripts).
+    /// tweak://comment, tweak://ask, tweak://screenshot, tweak://record, tweak://repeat, tweak://demo, tweak://settings
+    /// (for launchers like Raycast or Alfred, and scripts). tweak://record?area=x,y,w,h starts
+    /// from that area (screen points, top-left origin) instead of picking one.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "tweak" {
             switch url.host ?? "" {
             case "comment": run(.comment)
             case "ask": run(.ask)
             case "screenshot": run(.screenshot)
-            case "record": run(.record)
+            case "record":
+                let area = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "area" }?.value
+                let n = area?.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) } ?? []
+                if n.count == 4, Recorder.current == nil, RecordArea.current == nil, Capture.hasAccess {
+                    let rect = CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
+                    RecordArea.start(rect: rect) { [weak self] r in
+                        guard let r else { return }
+                        var picked = Inspector.pickArea(r)
+                        picked.isArea = true
+                        self?.startRecording(rect: r, picked: picked)
+                    }
+                } else {
+                    run(.record)
+                }
             case "repeat": run(.repeatArea)
+            case "demo": run(.demo)
             case "settings": openSettings()
             default: break
             }
@@ -68,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .screenshot: screenshot()
         case .record: record()
         case .repeatArea: repeatArea()
+        case .demo: demo()
         }
     }
 
@@ -101,6 +119,87 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 Store.shared.update(comment.id) { $0.progress = "Starting" }
             }
         }
+    }
+
+    // MARK: demo
+
+    /// Start recording a demo, or finish the one that's recording.
+    private func demo() {
+        if let d = DemoRecorder.current { finishDemo(d); return }
+        guard Inspector.trusted else { needAccessibility(); return }
+        guard Capture.hasAccess else { needScreenRecording(); return }
+        let d = DemoRecorder(bridge: bridge)
+        d.onChange = { [weak self] in self?.updateIcon() }
+        d.onFinishRequest = { [weak self, weak d] in if let d { self?.finishDemo(d) } }
+        d.onDiscardRequest = { [weak self, weak d] in
+            d?.discard()
+            self?.updateIcon()
+            Card.show(title: "Demo discarded", subtitle: nil, tint: nil, seconds: 3)
+        }
+        DemoRecorder.current = d
+        d.start()
+        updateIcon()
+    }
+
+    private func finishDemo(_ d: DemoRecorder) {
+        Task { @MainActor in
+            guard await d.finish() else {
+                d.discard()
+                updateIcon()
+                Card.show(title: "Nothing to build yet", subtitle: "Click through your app while the demo records, then Finish.", tint: nil, seconds: 6)
+                return
+            }
+            updateIcon()
+            guard let (title, notes) = askDemoDetails(d) else { d.discard(); return }
+            let msg = d.build(title: title, notes: notes)
+            send(msg, Comment(id: d.id, text: "Demo: \(title)", ask: false, status: .working, progress: "Building the prototype…",
+                              app: d.apps.joined(separator: " + "), target: "\(d.count) steps", url: d.localURL, project: nil, folder: nil,
+                              screenshot: nil, thread: nil, created: Date()))
+        }
+    }
+
+    /// Title and notes for the prototype, or nil to throw the recording away.
+    private func askDemoDetails(_ d: DemoRecorder) -> (String, String)? {
+        let alert = NSAlert()
+        alert.messageText = "Build a prototype from this demo?"
+        let apps = d.apps
+        alert.informativeText = "\(d.count) steps in \(apps.isEmpty ? "your app" : apps.joined(separator: " and ")). Claude rebuilds the screens as one HTML file you can play back step by step or click around in."
+        let first = d.steps.first { !(($0["window"] as? String) ?? "").isEmpty }
+        let title = NSTextField(string: (first?["window"] as? String).map { "Demo: \($0)" } ?? "Demo")
+        title.placeholderString = "Title"
+        let notes = NSTextField(string: "")
+        notes.placeholderString = "Anything Claude should know (optional)"
+        for f in [title, notes] { f.translatesAutoresizingMaskIntoConstraints = false; f.widthAnchor.constraint(equalToConstant: 320).isActive = true }
+        let stack = NSStackView(views: [title, notes])
+        stack.orientation = .vertical
+        stack.spacing = 8
+        stack.frame = NSRect(x: 0, y: 0, width: 320, height: 58)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Build prototype")
+        alert.addButton(withTitle: "Discard")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = title
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let t = title.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (t.isEmpty ? "Demo" : t, notes.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// The prototype is ready: copy it next to the screenshots and offer to open it.
+    private func demoFinished(_ c: Comment) {
+        guard c.status == .done, let src = c.files?.first else {
+            Card.show(title: "Couldn't build the demo", subtitle: c.summary, tint: .systemRed, seconds: 15)
+            return
+        }
+        let name = c.text.replacingOccurrences(of: "Demo: ", with: "").replacingOccurrences(of: "/", with: "-")
+        let dest = Capture.uniqueURL(in: Capture.saveFolder, name: "Tweak demo - \(name).html")
+        let file: URL
+        if (try? FileManager.default.copyItem(at: URL(fileURLWithPath: src), to: dest)) != nil { file = dest } else { file = URL(fileURLWithPath: src) }
+        Store.shared.update(c.id) { $0.files = [file.path] }
+        Store.shared.addCapture(file)
+        Card.show(title: "Prototype ready: \(name)", subtitle: c.summary, tint: nil, buttons: [
+            .init(title: "Show") { NSWorkspace.shared.activateFileViewerSelecting([file]) },
+            .init(title: "Open", primary: true) { NSWorkspace.shared.open(file) },
+        ], seconds: 20, onClick: { NSWorkspace.shared.open(file) })
     }
 
     private func image(for result: PickResult, padding: CGFloat) async -> CGImage? {
@@ -163,24 +262,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Pick an area, adjust it, click Record. The shortcut again starts it from the
+    /// adjust step, and stops a recording.
     private func record() {
         if let r = Recorder.current { r.stop(); return }
+        if let a = RecordArea.current { a.record(); return }
         guard Capture.hasAccess else { needScreenRecording(); return }
         Overlay.start(.record) { [weak self] result in
-            guard let self, let result else { return }
-            let rect = result.picked.frame
-            let r = Recorder(rect: rect, app: result.picked.app)
-            r.onTick = { [weak self] t in self?.statusItem.button?.title = String(format: " %d:%02d", Int(t) / 60, Int(t) % 60) }
-            r.onFinish = { [weak self] res in self?.recorded(res, picked: result.picked) }
-            Recorder.current = r
-            Task { @MainActor in
-                do {
-                    try await r.start()
-                    self.statusItem.button?.image = Self.recordImage()
-                } catch {
-                    Recorder.current = nil
-                    Card.show(title: "Couldn't start recording", subtitle: error.localizedDescription, tint: .systemRed)
+            guard let result else { return }
+            RecordArea.start(rect: result.picked.frame) { [weak self] rect in
+                guard let self, let rect else { return }
+                var picked = result.picked
+                if rect != result.picked.frame.integral {
+                    picked = Inspector.pickArea(rect)
+                    picked.isArea = true
                 }
+                self.startRecording(rect: rect, picked: picked)
+            }
+        }
+    }
+
+    private func startRecording(rect: CGRect, picked: Picked) {
+        let r = Recorder(rect: rect, app: picked.app)
+        r.onTick = { [weak self] t in self?.statusItem.button?.title = String(format: " %d:%02d", Int(t) / 60, Int(t) % 60) }
+        r.onFinish = { [weak self] res in self?.recorded(res, picked: picked) }
+        Recorder.current = r
+        Task { @MainActor in
+            do {
+                try await r.start()
+                self.statusItem.button?.image = Self.recordImage()
+            } catch {
+                Recorder.current = nil
+                Card.show(title: "Couldn't start recording", subtitle: error.localizedDescription, tint: .systemRed)
             }
         }
     }
@@ -258,6 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func finished(_ id: String) {
         updateIcon()
         guard let c = Store.shared.comment(id) else { return }
+        if c.id.hasPrefix("demo-") { demoFinished(c); return }
         let open: () -> Void = { [weak self] in self?.openComment(c.id) }
         switch c.status {
         case .done where c.ask:
@@ -272,6 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func openComment(_ id: String) {
         guard let c = Store.shared.comment(id) else { return }
+        if c.id.hasPrefix("demo-"), c.status == .done, let f = c.files?.first { NSWorkspace.shared.open(URL(fileURLWithPath: f)); return }
         CommentWindow.show(c) { [weak self] c, text in self?.followUp(c, text) }
     }
 
@@ -341,9 +456,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(header)
         menu.addItem(.separator())
 
-        let actions: [(Action, String)] = [(.comment, "text.bubble"), (.ask, "questionmark.bubble"), (.screenshot, "viewfinder"), (.record, Recorder.current == nil ? "record.circle" : "stop.circle")]
+        let actions: [(Action, String)] = [(.comment, "text.bubble"), (.ask, "questionmark.bubble"), (.screenshot, "viewfinder"),
+                                           (.record, Recorder.current == nil ? "record.circle" : "stop.circle"),
+                                           (.demo, DemoRecorder.current == nil ? "play.rectangle" : "checkmark.rectangle")]
         for (a, icon) in actions {
-            let title = a == .record ? (Recorder.current == nil ? "Record GIF" : "Stop recording") : a.title
+            let title = switch a {
+            case .record: Recorder.current == nil ? "Record GIF" : "Stop recording"
+            case .demo: DemoRecorder.current == nil ? "Record a demo" : "Finish the demo (\(DemoRecorder.current!.count) steps)"
+            default: a.title
+            }
             let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = a.rawValue
@@ -491,21 +612,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateIcon() {
         guard Recorder.current == nil else { return }
+        if let d = DemoRecorder.current {
+            statusItem.button?.image = Self.recordImage()
+            statusItem.button?.title = " Demo · \(d.count)"
+            return
+        }
+        statusItem.button?.title = ""
+        // A speech bubble while you're picking something to comment on (with a ? when asking).
+        if let o = Overlay.current, case .comment = o.purpose {
+            let img = NSImage(systemSymbolName: o.ask ? "questionmark.bubble.fill" : "text.bubble.fill", accessibilityDescription: "Commenting")?
+                .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+            img?.isTemplate = true
+            statusItem.button?.image = img
+            return
+        }
         let working = Store.shared.comments.contains { $0.status == .working }
         statusItem.button?.image = Self.pinImage(dot: working)
     }
 
-    /// The app logo (green comment pin on the dark tile), in colour like the app icon.
+    /// The pin from the logo, without its tile. A template image, so macOS draws it white
+    /// on a dark or tinted menu bar (and dark on a light one, where white would vanish).
     /// With `dot`, a small badge in the corner says Claude is working.
     static func pinImage(dot: Bool = false) -> NSImage {
         let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
             let ctx = NSGraphicsContext.current!.cgContext
             ctx.saveGState()
-            ctx.translateBy(x: 1, y: 1); ctx.scaleBy(x: 0.25, y: 0.25)      // 64-unit logo into 16pt
-            ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 64, height: 64), cornerWidth: 15, cornerHeight: 15, transform: nil))
-            ctx.setFillColor(CGColor(srgbRed: 0x10/255, green: 0x14/255, blue: 0x1d/255, alpha: 1)); ctx.fillPath()
-            // M32 15a17 17 0 0 1 0 34H19.5a4.5 4.5 0 0 1-4.5-4.5V32a17 17 0 0 1 17-17z, a touch larger so it reads at 16pt
-            ctx.translateBy(x: 32, y: 32); ctx.scaleBy(x: 1.18, y: 1.18); ctx.translateBy(x: -32, y: -32)
+            // The pin spans 15...49 in the 64-unit logo: fit those 34 units into 16pt, centred.
+            ctx.translateBy(x: 1, y: 1); ctx.scaleBy(x: 16 / 34, y: 16 / 34); ctx.translateBy(x: -15, y: -15)
+            // M32 15a17 17 0 0 1 0 34H19.5a4.5 4.5 0 0 1-4.5-4.5V32a17 17 0 0 1 17-17z
             let p = CGMutablePath()
             p.move(to: CGPoint(x: 32, y: 15))
             p.addArc(center: CGPoint(x: 32, y: 32), radius: 17, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: false)
@@ -514,18 +648,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             p.addLine(to: CGPoint(x: 15, y: 32))
             p.addArc(center: CGPoint(x: 32, y: 32), radius: 17, startAngle: .pi, endAngle: 1.5 * .pi, clockwise: false)
             p.closeSubpath()
-            ctx.addPath(p); ctx.setFillColor(CGColor(srgbRed: 0x3f/255, green: 0xb9/255, blue: 0x50/255, alpha: 1)); ctx.fillPath()
+            ctx.addPath(p); ctx.setFillColor(.black); ctx.fillPath()
             ctx.restoreGState()
             if dot {
                 NSGraphicsContext.current?.compositingOperation = .clear
                 NSBezierPath(ovalIn: NSRect(x: 11, y: -1, width: 8, height: 8)).fill()
                 NSGraphicsContext.current?.compositingOperation = .sourceOver
-                NSColor.systemOrange.setFill()
+                NSColor.black.setFill()
                 NSBezierPath(ovalIn: NSRect(x: 12, y: 0, width: 6, height: 6)).fill()
             }
             return true
         }
-        img.isTemplate = false
+        img.isTemplate = true
         return img
     }
 
