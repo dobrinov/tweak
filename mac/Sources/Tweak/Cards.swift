@@ -13,6 +13,7 @@ final class Card: NSObject {
 
     let panel: NSPanel
     private var timer: Timer?
+    private var subtitleLabel: NSTextField?
     private var hovering = false
 
     @discardableResult
@@ -65,6 +66,7 @@ final class Card: NSObject {
             s.preferredMaxLayoutWidth = 296
             s.maximumNumberOfLines = 4
             s.lineBreakMode = .byTruncatingTail
+            subtitleLabel = s
             views.append(s)
         }
         var row: [NSView] = []
@@ -112,6 +114,14 @@ final class Card: NSObject {
         Sheet.dress(panel, with: sheet)
         panel.setContentSize(sheet.fittingSize)
         if let onClick { content.onClick = { [weak self] in onClick(); self?.close() } }
+    }
+
+    /// For a card that shows progress.
+    func update(subtitle: String) {
+        guard let s = subtitleLabel, s.stringValue != subtitle else { return }
+        s.stringValue = subtitle
+        if let content = panel.contentView { panel.setContentSize(content.fittingSize) }
+        Card.layout()
     }
 
     func dismiss(after seconds: TimeInterval) {

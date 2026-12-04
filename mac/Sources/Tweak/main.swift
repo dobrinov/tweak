@@ -182,15 +182,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             send(msg, Comment(id: d.id, text: "Demo: \(title)", ask: false, status: .working, progress: "Building the prototype…",
                               app: d.apps.joined(separator: " + "), target: "\(d.count) steps", url: d.localURL, project: nil, folder: nil,
                               screenshot: nil, thread: nil, created: Date()))
+            // Stays up until the prototype is ready, with what Claude is doing right now.
+            let id = d.id
+            demoCards[id] = Card.show(title: "Building the prototype: \(title)",
+                                      subtitle: "Claude is going through your \(d.count) steps. This usually takes a minute or two; the prototype opens from here when it's ready.",
+                                      buttons: [.init(title: "Stop") { [weak self] in self?.bridge.send(["type": "stop", "commentId": id]) { _ in } }],
+                                      seconds: nil)
         }
     }
+
+    private var demoCards: [String: Card] = [:]
 
     /// Title and notes for the prototype, or nil to throw the recording away.
     private func askDemoDetails(_ d: DemoRecorder) -> (String, String)? {
         let alert = NSAlert()
         alert.messageText = "Build a prototype from this demo?"
         let apps = d.apps
-        alert.informativeText = "\(d.count) steps in \(apps.isEmpty ? "your app" : apps.joined(separator: " and ")). Claude rebuilds the screens as one HTML file you can play back step by step or click around in."
+        alert.informativeText = "\(d.count) steps in \(apps.isEmpty ? "your app" : apps.joined(separator: " and ")).\n\nNext, Claude rebuilds the screens with your app's real assets and leaves out mistakes and waiting. That takes a minute or two; a card shows how it's going. You get one HTML file, saved next to your screenshots, that plays the demo back step by step or lets people click around."
         let first = d.steps.first { !(($0["window"] as? String) ?? "").isEmpty }
         let title = NSTextField(string: (first?["window"] as? String).map { "Demo: \($0)" } ?? "Demo")
         title.placeholderString = "Title"
@@ -213,6 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The prototype is ready: copy it next to the screenshots and offer to open it.
     private func demoFinished(_ c: Comment) {
+        demoCards.removeValue(forKey: c.id)?.close()
         guard c.status == .done, let src = c.files?.first else {
             Card.show(title: "Couldn't build the demo", subtitle: c.summary, tint: .systemRed, seconds: 15)
             return
@@ -379,6 +388,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch type {
         case "progress":
             Store.shared.update(id) { $0.progress = msg["text"] as? String }
+            if let card = demoCards[id], let text = msg["text"] as? String {
+                let elapsed = (msg["elapsed"] as? Int).map { $0 >= 60 ? " · \($0 / 60) min \($0 % 60) s" : " · \($0) s" } ?? ""
+                card.update(subtitle: text + elapsed)
+            }
         case "done":
             Store.shared.update(id) {
                 $0.status = .done

@@ -97,15 +97,21 @@ final class DemoRecorder {
     }
 
     /// Stops recording, adds how it looks at the end, and waits for the screenshots.
+    /// On the main thread: it closes windows.
+    @MainActor
     func finish() async -> Bool {
         flushTyping()
         if let w = lastWindow.flatMap({ last in Inspector.windows().first { $0.id == last.id } }) ?? targets.first?.window {
             add(base("end", window: w), window: w)
         }
+        hud?.finishing()
+        let hud = self.hud
+        self.hud = nil
         stopWatching()
         DemoRecorder.current = nil
         onChange?()
         for t in pending { await t.value }
+        hud?.close()
         // Only where it started and ended: nothing happened in between.
         return steps.contains { !["start", "end"].contains($0["kind"] as? String ?? "") }
     }
@@ -412,6 +418,13 @@ final class DemoHUD {
         let vis = screen.visibleFrame
         panel.setFrame(NSRect(x: vis.midX - size.width / 2, y: vis.maxY - 48 - 10, width: size.width, height: 48), display: true)
         panel.orderFrontRegardless()
+    }
+
+    /// Finish was pressed: say so while the last screenshots are saved.
+    func finishing() {
+        count.stringValue = "Finishing the demo…"
+        last.stringValue = "Saving the last screenshots"
+        for case let p as Pill in (panel.contentView?.subviews.first?.subviews ?? []) { p.isEnabled = false }
     }
 
     func update() {

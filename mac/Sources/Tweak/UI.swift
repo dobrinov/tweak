@@ -172,6 +172,8 @@ final class Pill: Box {
         if was, inside, isEnabled { onClick?() }
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// In a panel you can drag by its background, a press on a button is still a press.
+    override var mouseDownCanMoveWindow: Bool { false }
     override func resetCursorRects() { if isEnabled { addCursorRect(bounds, cursor: .pointingHand) } }
 }
 
