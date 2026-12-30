@@ -219,11 +219,11 @@ final class PinLocator {
     }
 }
 
-/// One marker: the logo's pin, coloured like the extension's. Blue while Claude works,
-/// amber for an answer, green for a finished edit, red when it failed.
+/// One marker: the pointer that shows what Claude is doing there. A dot on it means there's
+/// something new to read: blue, or red when it failed.
 final class Pin {
-    static let size: CGFloat = 26
-    static let margin: CGFloat = 12     // room for the ring and the shadow
+    static let size: CGFloat = 32
+    static let margin: CGFloat = 9     // room for the shadow and for shapes that move
 
     let panel: NSPanel
     private let view: PinView
@@ -251,91 +251,51 @@ final class Pin {
 final class PinView: NSView {
     var onClick: (() -> Void)?
     var onClose: (() -> Void)?
-    private var color = NSColor.systemBlue
-    private var glyph = "ellipsis"
-    private var ringing: Bool?
-    private let ring = CAShapeLayer()
+    private let figure = FigureLayer()
+    private let dot = CAShapeLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = false
-        ring.frame = bounds
-        ring.path = Self.shape(in: bounds.insetBy(dx: Pin.margin, dy: Pin.margin)).cgPath
-        ring.opacity = 0
-        ring.zPosition = -1
-        layer?.addSublayer(ring)
+        let box = bounds.insetBy(dx: Pin.margin, dy: Pin.margin)
+        figure.frame = box
+        layer?.addSublayer(figure)
+        dot.frame = bounds
+        dot.path = CGPath(ellipseIn: CGRect(x: box.maxX - 7, y: box.maxY - 7, width: 9, height: 9), transform: nil)
+        dot.strokeColor = .white
+        dot.lineWidth = 1.5
+        dot.isHidden = true
+        layer?.addSublayer(dot)
         setAccessibilityRole(.button)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: box, options: [.cursorUpdate, .activeAlways], owner: self))
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    static func style(_ c: Comment) -> (NSColor, String) {
-        switch c.status {
-        case .working: return (Theme.dynamic(0x2563EB, 0x2563EB), "ellipsis")
-        case .failed: return (Theme.dynamic(0xDC2626, 0xDC2626), "exclamationmark")
-        case .done: return c.ask ? (Theme.dynamic(0xF59E0B, 0xF59E0B), "text.alignleft") : (Theme.dynamic(0x15803D, 0x15803D), "checkmark")
-        }
-    }
-
     func show(_ c: Comment) {
-        (color, glyph) = Self.style(c)
         let status = ConversationWindow.status(c)
         toolTip = "\(c.headline.prefix(160))\n\(status)"
-        setAccessibilityLabel("Conversation: \(c.headline.prefix(160)), \(status)")
-        // The ring says "look here": Claude is working, or there's something new to read.
-        let ringNow = c.status == .working || c.seen != true
-        ring.fillColor = color.cgColor
-        if ringNow != ringing {
-            ringing = ringNow
-            ring.removeAllAnimations()
-            if ringNow, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                let grow = CABasicAnimation(keyPath: "transform.scale")
-                grow.fromValue = 0.9
-                grow.toValue = 1.75
-                let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = 0.5
-                fade.toValue = 0
-                let both = CAAnimationGroup()
-                both.animations = [grow, fade]
-                both.duration = 1.8
-                both.repeatCount = .infinity
-                both.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                ring.add(both, forKey: "ring")
-            }
-        }
-        needsDisplay = true
+        setAccessibilityLabel("Conversation: \(c.headline.prefix(160)), \(status)\(c.isNew ? ", new" : "")")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        figure.show(Figure(c))
+        dot.fillColor = c.status == .failed ? CGColor(srgbRed: 0.863, green: 0.149, blue: 0.149, alpha: 1) : CGColor(srgbRed: 0.145, green: 0.388, blue: 0.922, alpha: 1)
+        dot.isHidden = !c.isNew
+        CATransaction.commit()
     }
 
-    /// Round, with the logo's one square-ish corner at the bottom left.
-    static func shape(in r: NSRect) -> NSBezierPath {
-        let p = NSBezierPath(), big = r.width / 2, small: CGFloat = 3
-        p.move(to: NSPoint(x: r.midX, y: r.minY))
-        p.appendArc(from: NSPoint(x: r.maxX, y: r.minY), to: NSPoint(x: r.maxX, y: r.midY), radius: big)
-        p.appendArc(from: NSPoint(x: r.maxX, y: r.maxY), to: NSPoint(x: r.midX, y: r.maxY), radius: big)
-        p.appendArc(from: NSPoint(x: r.minX, y: r.maxY), to: NSPoint(x: r.minX, y: r.midY), radius: big)
-        p.appendArc(from: NSPoint(x: r.minX, y: r.minY), to: NSPoint(x: r.midX, y: r.minY), radius: small)
-        p.close()
-        return p
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        guard let scale = window?.backingScaleFactor else { return }
+        figure.contentsScale = scale
+        dot.contentsScale = scale
     }
 
+    /// Clicks go through what's fully transparent, and the shapes are thin. This is one step
+    /// from that: too faint to see, but enough to make the whole marker clickable.
     override func draw(_ dirtyRect: NSRect) {
-        let r = bounds.insetBy(dx: Pin.margin, dy: Pin.margin)
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
-        shadow.shadowBlurRadius = 5
-        shadow.shadowOffset = NSSize(width: 0, height: -2)
-        shadow.set()
-        NSColor.white.setFill()
-        Self.shape(in: r).fill()
-        NSGraphicsContext.restoreGraphicsState()
-        color.setFill()
-        Self.shape(in: r.insetBy(dx: 1.5, dy: 1.5)).fill()
-        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .bold).applying(.init(paletteColors: [.white]))
-        if let img = NSImage(systemSymbolName: glyph, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
-            img.draw(in: NSRect(x: r.midX - img.size.width / 2, y: r.midY - img.size.height / 2, width: img.size.width, height: img.size.height))
-        }
+        NSColor.black.withAlphaComponent(1 / 255).setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: Pin.margin, dy: Pin.margin)).fill()
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

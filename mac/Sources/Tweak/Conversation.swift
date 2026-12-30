@@ -261,12 +261,24 @@ extension ConversationWindow {
                     renderPNG(v, appearance: look, to: url("conversation-\(name)-\(dark ? "dark" : "light")"))
                 }
             }
-            let pin = PinView(frame: NSRect(x: 0, y: 0, width: 50, height: 50))
+        }
+        var steps = ["Sending…", "Starting", "Reading Nav.tsx", "Editing Nav.tsx"].map { step in
+            var c = working
+            c.progress = step
+            return c
+        }
+        steps += [edited, failed]
+        var read = edited
+        read.seen = true
+        steps.append(read)
+        let side = Pin.size + Pin.margin * 2
+        for (i, c) in steps.enumerated() {
+            let pin = PinView(frame: NSRect(x: 0, y: 0, width: side, height: side))
             pin.translatesAutoresizingMaskIntoConstraints = false
-            pin.widthAnchor.constraint(equalToConstant: 50).isActive = true
-            pin.heightAnchor.constraint(equalToConstant: 50).isActive = true
+            pin.widthAnchor.constraint(equalToConstant: side).isActive = true
+            pin.heightAnchor.constraint(equalToConstant: side).isActive = true
             pin.show(c)
-            renderPNG(pin, appearance: NSAppearance(named: .aqua), to: url("pin-\(name)"), scale: 4)
+            renderPNG(pin, appearance: NSAppearance(named: .aqua), to: url("pin-\(i)-\(Figure(c).rawValue)"), scale: 4)
         }
     }
 }
