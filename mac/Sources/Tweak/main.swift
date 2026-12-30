@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Composer.renderPreviews(to: dir)
             PickToolbar.renderPreviews(to: dir)
             Recorder.renderPreview(to: dir)
+            ConversationWindow.renderPreviews(to: dir)
+            Toast.renderPreview(to: dir)
             exit(0)
         }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -31,7 +33,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Hotkeys.shared.handler = { [weak self] action in self?.run(action) }
         Hotkeys.shared.register()
 
+        Store.shared.onChange = { Pins.shared.refresh(); ConversationWindow.refresh() }
+        Pins.shared.onOpen = { id in
+            if let c = Store.shared.conversation(id) { ConversationWindow.toggle(c, near: Pins.shared.frame(of: id)) }
+        }
+        Pins.shared.onClose = { [weak self] id in self?.closeConversation(id) }
+        ConversationWindow.onFollowUp = { [weak self] c, text in self?.followUp(c, text) }
+        ConversationWindow.onStop = { [weak self] c in self?.stop(c.id) }
+        ConversationWindow.onClose = { [weak self] id in self?.closeConversation(id) }
+        ConversationWindow.onReopen = { [weak self] id in
+            Store.shared.setClosed(id, false)
+            if let c = Store.shared.conversation(id) { self?.tellPage(c, resolved: false) }
+        }
+        Pins.shared.refresh()
+
         bridge.onEvent = { [weak self] msg in self?.handleBridge(msg) }
+        bridge.onConnect = { [weak self] in self?.syncComments() }
         bridge.start()
 
         if !UserDefaults.standard.bool(forKey: "launched") {
@@ -103,22 +120,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func openComposer(picked: Picked, image: CGImage?, ask: Bool, thread: [Turn]? = nil) {
-        Composer.open(picked: picked, image: image, ask: ask, thread: thread, bridge: bridge) { [weak self] _, msg, comment in
+        var picked = picked
+        picked.spot = Spot.make(for: picked)
+        Composer.open(picked: picked, image: image, ask: ask, thread: thread, bridge: bridge) { [weak self] composer, msg, comment in
+            if let spot = composer.picked.spot { Pins.shared.follow(spot, conversation: comment.conversationId) }
             self?.send(msg, comment)
         }
     }
 
+    /// Comments the bridge hasn't confirmed yet, to send again if the connection breaks.
+    private var outbox: [String: [String: Any]] = [:]
+    /// How long to keep trying before saying it didn't work.
+    private static let sendDeadline: TimeInterval = 40
+
     private func send(_ msg: [String: Any], _ comment: Comment) {
         Store.shared.add(comment)
         updateIcon()
-        bridge.send(msg) { [weak self] reply in
+        outbox[comment.id] = msg
+        deliver(comment.id)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.sendDeadline) { [weak self] in
+            guard let self, self.outbox.removeValue(forKey: comment.id) != nil else { return }
+            self.fail(comment.id, "Couldn't reach Claude Code: Tweak's agent bridge isn't answering. Ask again, or quit and reopen Tweak.")
+        }
+    }
+
+    private func deliver(_ id: String) {
+        guard let msg = outbox[id] else { return }
+        bridge.send(msg, timeout: 10) { [weak self] reply in
+            // The connection broke: it stays in the outbox, and syncComments sends it again.
+            guard let self, reply["lost"] == nil else { return }
+            self.outbox.removeValue(forKey: id)
             if (reply["type"] as? String) == "error" {
-                Store.shared.update(comment.id) { $0.status = .failed; $0.summary = reply["message"] as? String ?? "The bridge refused it." }
-                self?.finished(comment.id)
+                // An edit without a project already failed with a better reason.
+                if Store.shared.comment(id)?.status == .working { self.fail(id, reply["message"] as? String ?? "The bridge refused it.") }
             } else {
-                Store.shared.update(comment.id) { $0.progress = "Starting" }
+                Store.shared.update(id) { if $0.status == .working { $0.progress = "Starting" } }
             }
         }
+    }
+
+    private func fail(_ id: String, _ reason: String) {
+        Store.shared.update(id) { $0.status = .failed; $0.summary = reason; $0.finished = Date() }
+        finished(id)
+    }
+
+    /// After (re)connecting: catch up on results we missed, and send what never arrived.
+    private func syncComments() {
+        let ids = Store.shared.comments.filter { $0.status == .working }.map(\.id)
+        guard !ids.isEmpty else { return }
+        bridge.send(["type": "sync", "ids": ids], timeout: 10) { [weak self] reply in
+            guard let self, reply["lost"] == nil else { return }
+            // A bridge that doesn't know "sync": all we can do is send what wasn't confirmed.
+            guard let states = reply["comments"] as? [String: [String: Any]] else { ids.forEach(self.deliver); return }
+            for id in ids where Store.shared.comment(id)?.status == .working {
+                switch states[id]?["state"] as? String {
+                case "running":
+                    self.outbox.removeValue(forKey: id)
+                case "finished":
+                    self.outbox.removeValue(forKey: id)
+                    if let event = states[id]?["event"] as? [String: Any] { self.handleBridge(event) }
+                default:
+                    if self.outbox[id] != nil { self.deliver(id) } else { self.fail(id, "The agent bridge restarted before Claude finished. Ask again.") }
+                }
+            }
+        }
+    }
+
+    private func stop(_ id: String) {
+        // Not sent yet: nothing to stop over there.
+        if outbox.removeValue(forKey: id) != nil { fail(id, "Stopped.") }
+        bridge.send(["type": "stop", "commentId": id]) { _ in }
+    }
+
+    /// Done with it: the marker goes, the conversation stays in the menu under History.
+    private func closeConversation(_ id: String) {
+        guard let c = Store.shared.conversation(id), c.closed == nil else { return }
+        let wasReading = ConversationWindow.isShowing(id), working = c.status == .working
+        Store.shared.setClosed(id, true)
+        if working { stop(c.id) }
+        tellPage(c, resolved: true)
+        ConversationWindow.close(id)
+        updateIcon()
+        Toast.show(working ? "Stopped and moved to History" : "Moved to History") {
+            Store.shared.setClosed(id, false, seen: working ? true : c.seen)
+            self.tellPage(c, resolved: false)
+            if wasReading { self.openComment(c.id) }
+        }
+    }
+
+    /// A conversation that started in the browser has its marker there: keep it in step.
+    private func tellPage(_ c: Comment, resolved: Bool) {
+        if c.inPage == true { bridge.send(["type": "resolved", "commentId": c.conversationId, "resolved": resolved]) { _ in } }
     }
 
     // MARK: demo
@@ -230,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let dest = Capture.uniqueURL(in: Capture.saveFolder, name: "Tweak demo - \(name).html")
         let file: URL
         if (try? FileManager.default.copyItem(at: URL(fileURLWithPath: src), to: dest)) != nil { file = dest } else { file = URL(fileURLWithPath: src) }
-        Store.shared.update(c.id) { $0.files = [file.path] }
+        Store.shared.update(c.id) { $0.files = [file.path]; $0.closed = Date() }   // it's in Recent captures now
         Store.shared.addCapture(file)
         Card.show(title: "Prototype ready: \(name)", subtitle: c.summary, tint: nil, buttons: [
             .init(title: "Show") { NSWorkspace.shared.activateFileViewerSelecting([file]) },
@@ -384,8 +476,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Card.show(title: "The agent can't start", subtitle: msg["message"] as? String, tint: .systemRed, seconds: nil)
             return
         }
-        guard let id = msg["commentId"] as? String, Store.shared.comment(id) != nil else { return }
+        if type == "sent" { received(msg); return }
+        guard let id = msg["commentId"] as? String, let known = Store.shared.comment(id) else { return }
         switch type {
+        case "resolved":
+            // Done with in the page, or taken back there.
+            if known.inPage == true { Store.shared.setClosed(known.conversationId, (msg["resolved"] as? Bool) != false, seen: true); updateIcon() }
         case "progress":
             Store.shared.update(id) { $0.progress = msg["text"] as? String }
             if let card = demoCards[id], let text = msg["text"] as? String {
@@ -408,18 +504,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Comments sent with Tweak in the browser: listed here too, next to the others.
+    private func received(_ msg: [String: Any]) {
+        let project = msg["project"] as? [String: Any]
+        for c in msg["comments"] as? [[String: Any]] ?? [] {
+            guard let id = c["id"] as? String, let text = c["text"] as? String else { continue }
+            let thread = (c["thread"] as? [[String: Any]])?.compactMap { t in
+                (t["text"] as? String).map { Turn(role: t["role"] as? String ?? "user", text: $0) }
+            }
+            Store.shared.put(Comment(id: id, text: text, ask: (c["mode"] as? String) == "ask", status: .working, progress: "Starting",
+                                     app: (msg["browser"] as? String) == "circle" ? "Circle" : "Browser", target: c["selector"] as? String ?? "page",
+                                     url: c["url"] as? String, project: project?["name"] as? String, folder: project?["folder"] as? String,
+                                     thread: thread, created: Date(), conversation: id, inPage: true))
+        }
+        updateIcon()
+    }
+
     private func finished(_ id: String) {
         updateIcon()
         guard let c = Store.shared.comment(id) else { return }
+        // The page shows it itself while you're looking at the browser.
+        if c.inPage == true, let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, Browser.isBrowser(front) { return }
         if c.id.hasPrefix("demo-") { demoFinished(c); return }
+        // Closed, or already being read: no card needed.
+        if c.closed != nil || ConversationWindow.isShowing(c.conversationId) { return }
         let open: () -> Void = { [weak self] in self?.openComment(c.id) }
         switch c.status {
         case .done where c.ask:
-            Card.show(title: "Answered: \(c.text)", subtitle: c.summary, tint: nil, buttons: [.init(title: "Read the answer", primary: true, action: open)], seconds: 15, onClick: open)
+            Card.show(title: c.headline, subtitle: c.question.map { "You asked: \($0)" }, tint: nil, buttons: [.init(title: "Read the answer", primary: true, action: open)], seconds: 15, onClick: open)
         case .done:
-            Card.show(title: "Done: \(c.text)", subtitle: c.summary, tint: nil, buttons: [.init(title: "Details", action: open)], seconds: 10, onClick: open)
+            Card.show(title: c.headline, subtitle: "You asked: \(c.text)", tint: nil, buttons: [.init(title: "Details", action: open)], seconds: 10, onClick: open)
         case .failed:
-            Card.show(title: "Didn't work: \(c.text)", subtitle: c.summary, tint: .systemRed, buttons: [.init(title: "Details", action: open)], seconds: 15, onClick: open)
+            Card.show(title: "Didn't work: \(c.question ?? "your question in \(c.app)")", subtitle: c.summary, tint: .systemRed, buttons: [.init(title: "Details", action: open)], seconds: 15, onClick: open)
         case .working: break
         }
     }
@@ -427,7 +543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func openComment(_ id: String) {
         guard let c = Store.shared.comment(id) else { return }
         if c.id.hasPrefix("demo-"), c.status == .done, let f = c.files?.first { NSWorkspace.shared.open(URL(fileURLWithPath: f)); return }
-        CommentWindow.show(c) { [weak self] c, text in self?.followUp(c, text) }
+        ConversationWindow.show(Store.shared.conversation(c.conversationId) ?? c, near: Pins.shared.frame(of: c.conversationId))
     }
 
     private func followUp(_ c: Comment, _ text: String) {
@@ -441,7 +557,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var msg: [String: Any] = ["type": "sendBatch", "url": c.url ?? "", "comments": [comment]]
         if let f = c.folder { msg["folder"] = f } else { msg["noProject"] = true }
         send(msg, Comment(id: newId, text: text, ask: true, status: .working, progress: "Sending…", app: c.app, target: c.target, url: c.url,
-                          project: c.project, folder: c.folder, screenshot: c.screenshot, thread: thread, created: Date()))
+                          project: c.project, folder: c.folder, screenshot: c.screenshot, thread: thread, created: Date(), conversation: c.conversationId, anchor: c.anchor))
     }
 
     // MARK: permissions and first run
@@ -516,31 +632,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
 
-        let comments = Store.shared.comments.prefix(6)
-        if !comments.isEmpty {
+        // Open conversations first; everything else is one level down, in History.
+        let open = Array(Store.shared.openConversations.prefix(10))
+        let shown = Set(open.map(\.id))
+        let history = Store.shared.conversations.filter { !shown.contains($0.id) }
+        if !open.isEmpty || !history.isEmpty {
             menu.addItem(.separator())
-            menu.addItem(Self.sectionHeader("Agent"))
-            for c in comments {
-                let item = NSMenuItem(title: Self.truncate(c.text, 46), action: #selector(openCommentItem(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = c.id
-                item.toolTip = c.summary ?? c.progress
-                let (symbol, color): (String, NSColor) = switch c.status {
-                case .working: ("circle.dashed", .systemBlue)
-                case .done: (c.ask ? "bubble.left.fill" : "checkmark.circle.fill", c.ask ? .systemOrange : .systemGreen)
-                case .failed: ("exclamationmark.circle.fill", .systemRed)
+            // What you haven't read yet comes first.
+            let new = open.filter(\.isNew), rest = open.filter { !$0.isNew }
+            for (title, group) in [("New", new), (new.isEmpty ? "Conversations" : "Open", rest)] where !group.isEmpty {
+                menu.addItem(Self.sectionHeader(title))
+                for c in group {
+                    menu.addItem(conversationItem(c))
+                    let close = NSMenuItem(title: "Done with “\(Self.truncate(c.headline, 34))”", action: #selector(closeConversationItem(_:)), keyEquivalent: "")
+                    close.target = self
+                    close.representedObject = c.conversationId
+                    close.image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: nil)
+                    close.isAlternate = true
+                    close.keyEquivalentModifierMask = .option
+                    menu.addItem(close)
                 }
-                item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [color]))
-                let sub = c.status == .working ? (c.progress ?? "Working") : (c.status == .failed ? "Failed" : (c.ask ? "Answered" : "Done"))
-                if #available(macOS 14.4, *) { item.subtitle = [sub, c.project ?? c.app].joined(separator: " · ") }
-                if c.status == .working {
-                    let stop = NSMenuItem(title: "Stop", action: #selector(stopComment(_:)), keyEquivalent: "")
-                    stop.target = self
-                    stop.representedObject = c.id
-                    let sm = NSMenu()
-                    sm.addItem(stop)
-                    item.submenu = sm
-                }
+            }
+            if open.isEmpty { menu.addItem(Self.sectionHeader("Conversations")) }
+            if !history.isEmpty {
+                let item = NSMenuItem(title: "History", action: nil, keyEquivalent: "")
+                item.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
+                let sub = NSMenu()
+                for c in history { sub.addItem(conversationItem(c, dated: true)) }
+                item.submenu = sub
                 menu.addItem(item)
             }
         }
@@ -596,6 +715,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(NSMenuItem(title: "Quit Tweak", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
+    private func conversationItem(_ c: Comment, dated: Bool = false) -> NSMenuItem {
+        let item = NSMenuItem(title: Self.truncate(c.headline, 52), action: #selector(openCommentItem(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = c.id
+        item.toolTip = [c.text, c.summary ?? c.progress].compactMap { $0 }.joined(separator: "\n\n")
+        let (symbol, color): (String, NSColor) = switch c.status {
+        case .working: ("circle.dashed", .systemBlue)
+        case .done: (c.ask ? "bubble.left.fill" : "checkmark.circle.fill", c.ask ? .systemOrange : .systemGreen)
+        case .failed: ("exclamationmark.circle.fill", .systemRed)
+        }
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [color]))
+        let when = dated ? c.created.formatted(.relative(presentation: .named)) : nil
+        if #available(macOS 14.4, *) { item.subtitle = [ConversationWindow.status(c), c.project ?? c.app, when].compactMap { $0 }.joined(separator: " · ") }
+        return item
+    }
+
     static func sectionHeader(_ title: String) -> NSMenuItem {
         if #available(macOS 14.0, *) { return NSMenuItem.sectionHeader(title: title) }
         let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -618,9 +753,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let id = item.representedObject as? String { openComment(id) }
     }
 
-    @objc private func stopComment(_ item: NSMenuItem) {
-        guard let id = item.representedObject as? String else { return }
-        bridge.send(["type": "stop", "commentId": id]) { _ in }
+    @objc private func closeConversationItem(_ item: NSMenuItem) {
+        if let id = item.representedObject as? String { closeConversation(id) }
     }
 
     @objc private func openCapture(_ item: NSMenuItem) {

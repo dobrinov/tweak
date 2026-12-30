@@ -1,6 +1,8 @@
 // Service worker: keeps the WebSocket to the local bridge, stores comments,
 // and relays agent events to the tabs.
 const BRIDGE_URL = "ws://127.0.0.1:47321";
+// Circle comes with a copy of Tweak, which has this ID.
+const IN_CIRCLE = chrome.runtime.id === "jaheaecaindbjfpifhkofhblphhilanm";
 
 let ws = null;
 let connected = false;
@@ -145,9 +147,23 @@ async function onBridgeMessage(msg) {
     case "hello":
       connected = true;
       bridgeInfo = { agent: msg.agent, version: msg.version };
+      if (IN_CIRCLE) ws.send(JSON.stringify({ type: "browserHello", browser: "circle" }));
       notifyTabs({ type: "bridge", connected: true });
       sendQueued();
       break;
+    case "inspect": {
+      const result = await inspectPage(msg).catch((err) => ({ found: false, reason: err.message }));
+      ws?.send(JSON.stringify({ type: "inspectResult", requestId: msg.requestId, ...result }));
+      break;
+    }
+    case "resolved": {
+      // Done with in the Mac app, or taken back there.
+      const c = (await loadComments())[msg.commentId];
+      if (!c || ["draft", "queued"].includes(c.status)) break;
+      if (msg.resolved) await updateComment(c.id, { status: "resolved", resolvedAt: Date.now() });
+      else if (c.status === "resolved") await updateComment(c.id, { status: c.mode === "ask" ? "answered" : "done", resolvedAt: null });
+      break;
+    }
     case "ping":
       ws?.send(JSON.stringify({ type: "pong" }));
       break;
@@ -169,11 +185,45 @@ async function onBridgeMessage(msg) {
         resolvedAt: Date.now(),
         progress: null,
       });
+      if (c && autoResolve) tellResolved(msg.commentId);
       break;
     }
     case "failed":
       await updateComment(msg.commentId, { status: "failed", reason: msg.reason, progress: null });
       break;
+  }
+}
+
+// Done with a comment: the Mac app moves it to its history too.
+function tellResolved(commentId) {
+  if (connected) ws.send(JSON.stringify({ type: "resolved", commentId }));
+}
+
+// The Mac app points at something on the screen and asks what it is. Only a page that
+// is showing answers (see inspect.js), and only the one the app means.
+async function inspectPage(msg) {
+  const address = (url) => (url || "").split("#")[0];
+  const tabs = (await chrome.tabs.query({})).filter((t) => (msg.url ? address(t.url) === address(msg.url) : t.active));
+  tabs.sort((a, b) => Number(b.active) - Number(a.active));
+  let result = { found: false, reason: "no page" };
+  for (const tab of tabs.slice(0, 5)) {
+    const target = { tabId: tab.id };
+    await chrome.scripting.executeScript({ target, world: "MAIN", files: ["inspect.js"] });
+    const [answer] = await chrome.scripting.executeScript({ target, world: "MAIN", func: lookAt, args: [{ rect: msg.rect, page: msg.page || null, area: msg.area }] });
+    if (answer?.result) result = answer.result;
+    if (result.found) break;
+  }
+  return result;
+}
+
+// Runs in the page. The app knows where the page is on the screen; its size there tells the zoom.
+function lookAt({ rect, page, area }) {
+  const scale = page?.width ? innerWidth / page.width : 1;
+  const origin = page || { x: screenX + (outerWidth - innerWidth) / 2, y: screenY + (outerHeight - innerHeight) };
+  try {
+    return window.__tweakInspect({ rect, area }, (x, y) => ({ x: (x - origin.x) * scale, y: (y - origin.y) * scale }));
+  } finally {
+    if (!window.__tweakHelper) delete window.__tweakInspect;
   }
 }
 
@@ -310,6 +360,7 @@ async function handle(msg, sender) {
       return { ok: true };
     }
     case "resolve":
+      tellResolved(msg.id);
       return updateComment(msg.id, { status: "resolved", resolvedAt: Date.now() });
     case "sendOne":
     case "retry": {
@@ -436,7 +487,8 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 // After an install, update or reload, put the new content script into tabs that are already open,
 // so they don't need a page reload. The new script retires the old one and reopens Tweak if it was open.
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-  if (reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") });
+  // Circle comes with Tweak: nobody just installed it.
+  if (reason === "install" && !IN_CIRCLE) chrome.tabs.create({ url: chrome.runtime.getURL("welcome.html") });
   for (const tab of await chrome.tabs.query({ url: ["http://*/*", "https://*/*", "file://*/*"] })) {
     chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] }).catch(() => {});
   }

@@ -10,6 +10,7 @@
   const { signal } = life;
 
   const RESOLVED_LINGER_MS = 4000;
+  const IN_CIRCLE = chrome.runtime.id === "jaheaecaindbjfpifhkofhblphhilanm"; // the copy that comes with Circle
 
   const state = {
     open: false,
@@ -166,7 +167,7 @@
     const drafts = mine.filter((c) => c.status === "draft");
     const openCount = mine.filter((c) => c.status !== "resolved").length;
     const label = !state.connected
-      ? h("span", { class: "tb-label warn", title: "Run `npx tweak connect` in a terminal" }, "Agent not connected")
+      ? h("span", { class: "tb-label warn", title: IN_CIRCLE ? "Open the Tweak app to connect Claude Code" : "Run `npx tweak connect` in a terminal" }, "Agent not connected")
       : state.project && !state.noProject
         ? h(
             "span",
@@ -611,7 +612,7 @@
       askBtn.setAttribute("aria-pressed", String(m === "ask"));
       editBtn.setAttribute("aria-pressed", String(m === "edit"));
       outline.classList.toggle("ask", m === "ask");
-      text.placeholder = m === "ask" ? (area ? "Ask about this area…" : "Ask about this…") : area ? "What should change here?" : "What should change?";
+      text.placeholder = m === "ask" ? (area ? "Ask about this area, or just press ↵" : "Ask about this, or just press ↵") : area ? "What should change here?" : "What should change?";
       text.focus();
     }
     text.addEventListener("keydown", (e) => {
@@ -633,7 +634,8 @@
     setMode(mode);
 
     async function addDraft() {
-      const value = text.value.trim();
+      // An empty question is fine; an empty change isn't.
+      const value = text.value.trim() || (mode === "ask" ? "What is this?" : "");
       if (!value) return text.focus();
       const comment = {
         id: `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,

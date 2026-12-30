@@ -150,6 +150,79 @@ final class Card: NSObject {
     }
 }
 
+/// A short note at the bottom of the screen with a way to take back what just happened.
+final class Toast {
+    private static var current: Toast?
+    let panel: NSPanel
+    private var timer: Timer?
+
+    static func show(_ text: String, undo: @escaping () -> Void) {
+        current?.close()
+        let t = Toast(text, undo: undo)
+        current = t
+        let mouse = NSEvent.mouseLocation
+        let vis = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame ?? .zero
+        let size = t.panel.frame.size
+        t.panel.setFrameOrigin(NSPoint(x: vis.midX - size.width / 2, y: vis.minY + 32))
+        t.panel.orderFrontRegardless()
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: text])
+        t.closeSoon(after: 6)
+    }
+
+    fileprivate init(_ text: String, undo: @escaping () -> Void) {
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 48), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.appearance = NSAppearance(named: .darkAqua)
+        let button = Pill("Undo", style: .secondary, size: .small) { [weak self] in
+            self?.close()
+            undo()
+        }
+        let row = NSStackView(views: [label(text, size: 13, weight: .medium), button])
+        row.spacing = 16
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 11)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let bar = Box(fill: Theme.dynamic(0x17181A, 0x17181A), stroke: Theme.dynamic(0x2E3138, 0x2E3138), radius: 24)
+        let content = HoverView { [weak self] inside in
+            if inside { self?.timer?.invalidate() } else { self?.closeSoon(after: 3) }
+        }
+        for (child, parent) in [(row as NSView, content as NSView), (content, bar)] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            parent.addSubview(child)
+            NSLayoutConstraint.activate([
+                child.leadingAnchor.constraint(equalTo: parent.leadingAnchor), child.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
+                child.topAnchor.constraint(equalTo: parent.topAnchor), child.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
+            ])
+        }
+        bar.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        panel.contentView = bar
+        panel.setContentSize(bar.fittingSize)
+    }
+
+    private func closeSoon(after seconds: TimeInterval) {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.close() }
+    }
+
+    func close() {
+        timer?.invalidate()
+        panel.orderOut(nil)
+        if Toast.current === self { Toast.current = nil }
+    }
+
+    /// For TWEAK_PREVIEW.
+    static func renderPreview(to folder: String) {
+        if let v = Toast("Moved to History", undo: {}).panel.contentView {
+            renderPNG(v, appearance: NSAppearance(named: .darkAqua), to: URL(fileURLWithPath: folder).appendingPathComponent("toast.png"))
+        }
+    }
+}
+
 final class ActionButton: NSButton {
     private var handler: () -> Void
     init(title: String, handler: @escaping () -> Void) {
@@ -183,110 +256,4 @@ final class HoverView: NSView {
     override func mouseEntered(with event: NSEvent) { onHover(true) }
     override func mouseExited(with event: NSEvent) { onHover(false) }
     override func mouseUp(with event: NSEvent) { onClick?() }
-}
-
-/// A finished comment: the agent's summary or answer, and a box to ask a follow-up.
-final class CommentWindow: NSObject, NSWindowDelegate {
-    private static var open: [String: CommentWindow] = [:]
-    let window: NSWindow
-    private let id: String
-    private let reply = NSTextField()
-    private let onFollowUp: (Comment, String) -> Void
-
-    static func show(_ c: Comment, onFollowUp: @escaping (Comment, String) -> Void) {
-        open[c.id]?.window.close()
-        let w = CommentWindow(c, onFollowUp: onFollowUp)
-        open[c.id] = w
-        NSApp.activate(ignoringOtherApps: true)
-        w.window.makeKeyAndOrderFront(nil)
-    }
-
-    private init(_ c: Comment, onFollowUp: @escaping (Comment, String) -> Void) {
-        id = c.id
-        self.onFollowUp = onFollowUp
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 520), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        super.init()
-        window.title = c.ask ? "Answer" : "Comment"
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.center()
-
-        let head = NSTextField(wrappingLabelWithString: c.text)
-        head.font = .systemFont(ofSize: 15, weight: .semibold)
-        let meta = NSTextField(labelWithString: [c.target, c.app, c.project, CommentWindow.status(c)].compactMap { $0 }.joined(separator: " · "))
-        meta.font = .systemFont(ofSize: 11)
-        meta.textColor = .secondaryLabelColor
-        meta.lineBreakMode = .byTruncatingTail
-
-        // TextKit 1: code blocks are drawn as text tables, which TextKit 2 doesn't do.
-        let body = NSTextView(usingTextLayoutManager: false)
-        body.isEditable = false
-        body.isSelectable = true
-        body.drawsBackground = false
-        body.textContainerInset = NSSize(width: 4, height: 8)
-        body.linkTextAttributes = [.foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
-        var text = c.answer ?? c.summary ?? c.progress ?? ""
-        if let files = c.files, !files.isEmpty { text += "\n\n**Changed**\n" + files.map { "- `\($0)`" }.joined(separator: "\n") }
-        body.textStorage?.setAttributedString(Markdown.render(text))
-        let scroll = NSScrollView()
-        scroll.documentView = body
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        body.autoresizingMask = [.width]
-        body.isVerticallyResizable = true
-
-        reply.placeholderString = "Ask a follow-up…"
-        reply.target = self
-        reply.action = #selector(followUp)
-        let send = NSButton(title: "Ask", target: self, action: #selector(followUp))
-        let row = NSStackView(views: [reply, send])
-
-        var views: [NSView] = [head, meta, scroll, row]
-        if let shot = c.screenshot, let img = NSImage(contentsOfFile: shot) {
-            let iv = NSImageView(image: img)
-            iv.imageScaling = .scaleProportionallyDown
-            iv.translatesAutoresizingMaskIntoConstraints = false
-            iv.heightAnchor.constraint(lessThanOrEqualToConstant: 120).isActive = true
-            views.insert(iv, at: 2)
-        }
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let content = NSView()
-        content.addSubview(stack)
-        for v in [head, meta, scroll, row] { v.translatesAutoresizingMaskIntoConstraints = false }
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            head.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
-            scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
-        ])
-        window.contentView = content
-    }
-
-    static func status(_ c: Comment) -> String {
-        switch c.status {
-        case .working: return c.progress ?? "Working"
-        case .done: return c.ask ? "Answered" : "Done"
-        case .failed: return "Failed"
-        }
-    }
-
-    @objc private func followUp() {
-        let text = reply.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let c = Store.shared.comment(id) else { return }
-        onFollowUp(c, text)
-        window.close()
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        CommentWindow.open.removeValue(forKey: id)
-    }
 }

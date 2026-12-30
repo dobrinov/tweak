@@ -290,7 +290,7 @@ final class DemoRecorder {
             } else {
                 self?.steps[index]["screenshot"] = nil
             }
-            if var p = picked, PageHelper.isLocal(p.url) {
+            if var p = picked, PageHelper.canAsk(p) {
                 p = await PageHelper.enrich(p, bridge: bridge)
                 if p.details.hasPrefix("From the page") {
                     self?.steps[index]["dom"] = p.details.components(separatedBy: "\n\nFrom macOS accessibility:").first

@@ -205,7 +205,30 @@ async function commentOnPage() {
   window.close();
 }
 
+// The copy that comes with Circle: the Tweak app connects it to the agent.
+const IN_CIRCLE = chrome.runtime.id === "jaheaecaindbjfpifhkofhblphhilanm";
+const APP_PAGE = "https://dobrinov.github.io/tools/tweak/";
+
 function connectView() {
+  if (IN_CIRCLE && navigator.platform.startsWith("Mac")) {
+    return [
+      header(),
+      h(
+        "div",
+        { class: "connect" },
+        h("h1", {}, "Open the Tweak app"),
+        h("p", {}, "It connects Circle to Claude Code on your Mac. With it open, you can also comment on anything else on your screen."),
+      ),
+      h("div", { class: "waiting" }, h("span", { class: "spin", "aria-hidden": "true" }), "Waiting for the connection…"),
+      h("div", { class: "fine" }, "You can still leave comments. They are sent once you connect."),
+      h(
+        "div",
+        { class: "foot" },
+        h("button", { onclick: () => chrome.tabs.create({ url: APP_PAGE }).then(() => window.close()) }, "Get Tweak"),
+        h("button", { class: "primary", onclick: commentOnPage }, "Comment on this page"),
+      ),
+    ];
+  }
   const cmd = "npm run bridge";
   const copy = h("button", { onclick: () => navigator.clipboard.writeText(cmd).then(() => (copy.textContent = "Copied")) }, "Copy");
   return [
@@ -297,7 +320,13 @@ function shortcutsView() {
       { class: "keys" },
       h("div", { class: "key first" }, h("span", {}, "Show / hide Tweak"), h("kbd", {}, "⌥⇧C")),
       keys.map(([label, key]) => h("div", { class: "key" }, h("span", {}, label), h("kbd", {}, key))),
-      h("p", { class: "note", style: "padding: 12px 0 0" }, "⌥⇧C works while the page has focus. To use it from anywhere, set a key at chrome://extensions/shortcuts."),
+      h(
+        "p",
+        { class: "note", style: "padding: 12px 0 0" },
+        IN_CIRCLE
+          ? "⌥⇧C opens Tweak on the page. When the Tweak app is open, it answers the shortcut instead, here and in every other app."
+          : "⌥⇧C works while the page has focus. To use it from anywhere, set a key at chrome://extensions/shortcuts.",
+      ),
     ),
   ];
 }

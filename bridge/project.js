@@ -2,6 +2,7 @@
 // port -> listening process -> its working directory -> git worktree and branch.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 const run = promisify(execFile);
@@ -29,10 +30,23 @@ async function out(cmd, args) {
   }
 }
 
-async function pidForPort(port) {
-  const pids = await out("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]);
-  const first = pids.split("\n").find(Boolean);
-  return first ? Number(first) : null;
+// Two servers can share a port: one on 127.0.0.1 and one on every address. The system
+// hands a connection to the one that names the address, so that is whose page it is.
+export function listenerFor(host, listeners) {
+  const loopback = { "127.0.0.1": ["127.0.0.1"], "[::1]": ["[::1]"], "0.0.0.0": ["127.0.0.1"] }[host] || ["127.0.0.1", "[::1]"];
+  const named = listeners.find((l) => loopback.includes(l.address));
+  return (named || listeners.find((l) => l.address === "*") || listeners[0])?.pid ?? null;
+}
+
+async function pidForPort(port, host) {
+  // -Fpn prints a line per field: p<pid>, then n<address>:<port> for each socket.
+  const listeners = [];
+  let pid = null;
+  for (const line of (await out("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpn"])).split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1));
+    else if (line.startsWith("n") && pid) listeners.push({ pid, address: line.slice(1, line.lastIndexOf(":")) });
+  }
+  return listenerFor(host, listeners);
 }
 
 async function cwdForPid(pid) {
@@ -58,10 +72,10 @@ export async function gitInfo(folder) {
 export async function resolveProject(pageUrl) {
   const port = localPort(pageUrl);
   if (!port) return null;
-  const pid = await pidForPort(port);
+  const pid = await pidForPort(port, new URL(pageUrl).hostname);
   if (!pid) return null;
   const cwd = await cwdForPid(pid);
-  if (!cwd) return null;
+  if (!cwd || !existsSync(cwd)) return null; // the folder can be gone while its server still runs
   const { root, branch, worktree } = await gitInfo(cwd);
   return { name: path.basename(root), folder: root, servedFrom: cwd, branch, worktree, port };
 }

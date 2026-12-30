@@ -52,6 +52,17 @@ Pins: orange outline = draft (amber for Ask), blue = working (hover for progress
 
 Practice app: the bridge keeps a small shop app ("Fieldnotes", from `bridge/playground/`) in its own git repo at `~/.tweak/playground` (`TWEAK_PLAYGROUND` moves it) and serves it at http://127.0.0.1:47321/playground/. The welcome page embeds it with Tweak already open, so the first real Ask or Edit can't touch your projects. **Reset the app** puts it back.
 
+## Tweak in Circle
+
+[Circle](https://dobrinov.github.io/tools/circle/) comes with this extension, switched on. With the Tweak app open too, they work as one:
+
+- The app connects Circle to Claude Code; there is no bridge to start.
+- **⌥⇧C** and **⌥⇧A** are the app's, in Circle as everywhere else. What you point at gets its element, HTML and component from the page itself, on any site and without the dev helper.
+- Comments made with Circle's own Tweak (the puzzle button) are listed in the app's menu and History as well. **Done** in one is done in the other.
+- Pages in Circle's private mode stay out of it.
+
+To bring Circle's copy up to date, run `cargo xtask tweak` in a Circle checkout next to this one.
+
 ## Tweak for Mac (no extension)
 
 A menu bar app that does what the extension does, in every app, plus screenshots and GIFs. Design: https://claude.ai/artifact/5FhoBd3osLtnVmnwj6RD2x
@@ -69,7 +80,9 @@ Grant **Accessibility** (to know what you point at) and **Screen Recording** (pi
 - **⌥⇧C** comments start on **Ask** when there's no project to edit, and switch to Edit as soon as one is found or picked. While picking, scroll (or **↑/↓**) walks up and down the element hierarchy, skipping wrappers the same size as what's highlighted.
 - **⌥⇧S** screenshot (same picking), **⌥⇧R** the last area again, **⌥⇧G** record a GIF: pick an area, move or resize it, click **Record**; again to stop. Keys you press and clicks (rings, a dot while dragging) are drawn into the GIF, both switchable in Settings; 60 s max.
 - **⌥⇧D** record a demo: click the app to record (a browser records only its page area, the iOS Simulator or Android emulator its window; **Add app** for a second one to hand off between browser and phone), click **Record** (or ⌥⇧D), go through the demo, then **Finish** (in the bar at the top, or ⌥⇧D again). Only the picked apps are recorded. Every click, what you type (passwords become dots), app switches, tab and page changes become steps with a screenshot of the window, plus the DOM and component from the dev helper on localhost pages. Claude rebuilds the screens (reading your code when the page is a local project), leaving out mistakes, backtracking and waiting, and using the app's real assets: SVGs copied from the code, image and font files from the project or downloaded from the running app, and anything else cut out of the screenshots, all embedded so the file stands alone, and Tweak saves one standalone HTML file next to your screenshots: **Playback** replays the steps with a cursor, captions and a timeline (space, ←/→), **Explore** lets people click around (hotspots, back, a list of all screens), with a browser window with tabs and a phone side by side when the demo moves between them. The phone can be put away (**Phone**, or M) and slides back in when something happens on it. All controls sit in one toolbar at the top and the devices are scaled to fill the rest of the window. The player is `bridge/demo/player.html`; Claude only writes the screens and the flow into it.
-- Results arrive as cards in the corner; the menu bar lists runs and recent captures. Shortcuts, save folder and GIF settings live in Settings.
+- **Conversations**: a marker stays where you commented (blue while Claude works, amber for an answer, green for a finished edit, red when it failed; a ring means there's something new). Click it to read the conversation and ask more. It follows the window and the scrolling, and hides when you're on another page or something covers it. **Done** (in the window, by right-clicking the marker, or ⌥ in the menu) takes the marker away, with **Undo** for a few seconds. The menu bar lists open conversations by what Claude answered, unread ones first, and closed ones under **History**, where they can be reopened. Sending an empty question asks “What is this?”. After Tweak restarts, markers go back to where they were in the window but no longer follow scrolling.
+- Results arrive as cards in the corner; the menu bar also lists recent captures. Shortcuts, save folder and GIF settings live in Settings.
+- Tweak reconnects to its bridge when that goes quiet, asks it what happened to the comments that are out, and sends again what never arrived.
 - **Component and source line**: add the dev helper to your app, in development only: `<script src="http://127.0.0.1:47321/tweak.js" async></script>` (or click **Add Tweak's dev helper…** in the comment box and the agent adds it). Then a pick on that page tells the agent the element, its HTML, and the React, Vue, Svelte or Angular component and the file that renders it. Pages connect to the bridge only as helpers: they can answer what's at a spot on the screen, nothing else.
 - `open tweak://comment` (also `ask`, `screenshot`, `record`, `repeat`, `demo`, `settings`; `record?area=x,y,w,h` starts from an area) for Raycast, Alfred or scripts.
 
@@ -77,8 +90,9 @@ Not in yet: Retouch, scrolling screenshots and GIF trimming.
 
 ## How it works
 
-- `bridge/` — a WebSocket server on `127.0.0.1:47321` (plain HTTP on the same port serves only `/playground/`). It only accepts connections from Chrome extensions. For a localhost URL it finds the process listening on the port, its folder, and the git worktree and branch (`bridge/project.js`). A batch of comments becomes one `claude -p` run in that worktree, with progress streamed back and a per-comment result (`bridge/agent.js`). Each run gets only the tools its mode needs (`--tools`), and no MCP servers.
+- `bridge/` — a WebSocket server on `127.0.0.1:47321` (plain HTTP on the same port serves only `/playground/`). It only accepts connections from Chrome extensions and local apps; pages on localhost may only answer as the dev helper. For a localhost URL it finds the process listening on the port, its folder, and the git worktree and branch (`bridge/project.js`). A batch of comments becomes one `claude -p` run in that worktree, with progress streamed back and a per-comment result (`bridge/agent.js`). Each run gets only the tools its mode needs (`--tools`), and no MCP servers.
 - `bridge/files.js` — saves screenshots to the Desktop with safe, unique names; only files it saved can be revealed.
+- `extension/inspect.js` — says what is at a spot on a page (element, HTML, component, source). The dev helper and the extension share it.
 - `extension/` — Manifest V3. The service worker holds the bridge connection and stores comments in `chrome.storage.local`. If the bridge is down, sent comments wait as queued and go out when it is back. The content script draws everything in a closed shadow root.
 
 ## Tests

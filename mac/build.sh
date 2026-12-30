@@ -23,6 +23,9 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/" 2>/dev/null || true
 
 # The bridge and its one dependency. Tests and the fake CLI stay behind.
 rsync -a --exclude '*.test.js' --exclude 'fake-claude.js' "$ROOT/bridge/" "$APP/Contents/Resources/bridge/"
+# What the dev helper shares with the browser extension.
+mkdir -p "$APP/Contents/Resources/extension"
+cp "$ROOT/extension/inspect.js" "$APP/Contents/Resources/extension/"
 mkdir -p "$APP/Contents/Resources/node_modules"
 rsync -a "$ROOT/node_modules/ws" "$APP/Contents/Resources/node_modules/"
 cp "$ROOT/package.json" "$APP/Contents/Resources/package.json"

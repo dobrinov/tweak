@@ -4,25 +4,67 @@ import Foundation
 /// the same protocol the Chrome extension uses. If a bridge is already running on
 /// the port (say `npm run bridge` from the repo), Tweak just connects to that one.
 final class Bridge: NSObject {
-    static let port = 47321
+    static let port = Int(ProcessInfo.processInfo.environment["TWEAK_PORT"] ?? "") ?? 47321
     /// Comments from the Mac app need the bridge to know `source: "mac"`, `folder` and screenshots.
     static let minVersion = "0.7.0"
 
     var onEvent: (([String: Any]) -> Void)?
-    var onStatus: ((Bool) -> Void)?
-    private(set) var connected = false { didSet { if oldValue != connected { onStatus?(connected) } } }
+    /// Connected, or connected again: time to ask what happened to the comments that are out.
+    var onConnect: (() -> Void)?
+    private(set) var connected = false
 
     private var process: Process?
     private var task: URLSessionWebSocketTask?
-    private lazy var session = URLSession(configuration: .default, delegate: nil, delegateQueue: .main)
+    private lazy var session: URLSession = {
+        let config = URLSessionConfiguration.default
+        // The default gives up on a task after 7 days, and for a WebSocket it does so without
+        // failing `receive`: the connection just goes quiet. Tweak runs for longer than that.
+        config.timeoutIntervalForResource = 10 * 365 * 24 * 3600
+        return URLSession(configuration: config, delegate: nil, delegateQueue: .main)
+    }()
     private var pending: [String: ([String: Any]) -> Void] = [:]
     private var nextId = 0
     private var retry: Timer?
     private var startedProcess = false
+    private var watchdog: Timer?
+    /// When the bridge last said something, or we last tried to connect. Time asleep doesn't count.
+    private var lastHeard = ProcessInfo.processInfo.systemUptime
+    /// The bridge pings every 20 seconds, so this long without a word means the connection is dead.
+    var silenceLimit: TimeInterval = 50
 
     func start() {
         connect()
+        watchdog = Timer.scheduledTimer(withTimeInterval: min(10, silenceLimit / 4), repeats: true) { [weak self] _ in self?.checkAlive() }
     }
+
+    /// Don't rely on URLSession to say that a connection died; it doesn't always.
+    private func checkAlive() {
+        guard let task else { return }
+        let silent = ProcessInfo.processInfo.systemUptime - lastHeard
+        if silent > silenceLimit { drop("nothing heard for \(Int(silent)) s") }
+        else if connected, task.state != .running { drop("the connection ended: \(task.error?.localizedDescription ?? "no reason given")") }
+    }
+
+    /// Gives up on this connection and makes a new one.
+    private func drop(_ why: String) {
+        NSLog("Tweak: reconnecting to the bridge (\(why))")
+        let old = task
+        task = nil          // so its late callbacks are ignored
+        old?.cancel()
+        disconnected()
+    }
+
+    private func disconnected() {
+        connected = false
+        let waiting = pending
+        pending = [:]
+        for (_, cb) in waiting { cb(Self.lost) }
+        launchIfNeeded()
+        scheduleRetry()
+    }
+
+    /// The reply when the connection failed rather than the bridge refusing: it may work next time.
+    private static let lost: [String: Any] = ["type": "error", "message": "Tweak's agent bridge isn't answering.", "lost": true]
 
     func stop() {
         process?.terminate()
@@ -34,6 +76,7 @@ final class Bridge: NSObject {
         task?.cancel()
         let t = session.webSocketTask(with: URL(string: "ws://127.0.0.1:\(Self.port)")!)
         task = t
+        lastHeard = ProcessInfo.processInfo.systemUptime
         t.resume()
         receive(t)
     }
@@ -43,6 +86,7 @@ final class Bridge: NSObject {
             guard let self, t === self.task else { return }
             switch result {
             case .success(let message):
+                self.lastHeard = ProcessInfo.processInfo.systemUptime
                 self.connected = true
                 if case .string(let text) = message,
                    let data = text.data(using: .utf8),
@@ -51,11 +95,8 @@ final class Bridge: NSObject {
                 }
                 self.receive(t)
             case .failure:
-                self.connected = false
-                for (_, cb) in self.pending { cb(["type": "error", "message": "The bridge went away."]) }
-                self.pending = [:]
-                self.launchIfNeeded()
-                self.scheduleRetry()
+                self.task = nil
+                self.disconnected()
             }
         }
     }
@@ -77,6 +118,7 @@ final class Bridge: NSObject {
             return
         }
         onEvent?(msg)
+        if type == "hello" { onConnect?() }
     }
 
     /// A bridge running from this app's own bundle that started before the bundle's files
@@ -96,7 +138,9 @@ final class Bridge: NSObject {
         return true
     }
 
-    func send(_ msg: [String: Any], reply: (([String: Any]) -> Void)? = nil) {
+    /// With a `timeout`, no answer in time means the connection is dead: the reply is an error
+    /// marked `lost`, and Tweak reconnects.
+    func send(_ msg: [String: Any], timeout: TimeInterval? = nil, reply: (([String: Any]) -> Void)? = nil) {
         var m = msg
         if let reply {
             nextId += 1
@@ -105,9 +149,15 @@ final class Bridge: NSObject {
             pending[id] = reply
         }
         guard connected, let data = try? JSONSerialization.data(withJSONObject: m), let text = String(data: data, encoding: .utf8) else {
-            reply?(["type": "error", "message": "Tweak's agent bridge isn't running yet."])
             if let id = m["id"] as? String { pending.removeValue(forKey: id) }
+            reply?(Self.lost)
             return
+        }
+        if let timeout, let id = m["id"] as? String {
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                guard let self, self.pending[id] != nil else { return }
+                self.drop("no answer to \(msg["type"] as? String ?? "a message") in \(Int(timeout)) s")
+            }
         }
         task?.send(.string(text)) { _ in }
     }

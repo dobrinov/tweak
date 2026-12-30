@@ -25,6 +25,46 @@ struct Comment: Codable {
     var thread: [Turn]?
     var created: Date
     var finished: Date?
+    /// The first comment's id: a follow-up is a new comment in the same conversation.
+    var conversation: String?
+    var anchor: Anchor?      // where its marker goes on screen
+    var seen: Bool?          // the result has been read
+    var inPage: Bool?        // made with Tweak in the browser, which has its marker
+    var closed: Date?        // closed conversations have no marker and move to History
+
+    var conversationId: String { conversation ?? id }
+
+    /// What an empty question asks.
+    static let defaultQuestion = "What is this?"
+
+    /// The question, unless it's just "?" or the like, which says nothing in a list.
+    var question: String? {
+        text.contains(where: \.isLetter) ? text : nil
+    }
+
+    /// What a list calls this conversation: what came out of it, or what you asked until then.
+    var headline: String {
+        let result = summary.flatMap { $0.isEmpty ? nil : $0 }
+        let asked = question ?? "Question in \(app)"
+        if id.hasPrefix("demo-") { return text }
+        switch status {
+        case .done: return result ?? asked
+        case .failed: return question ?? result ?? asked
+        case .working: return asked
+        }
+    }
+
+    var isNew: Bool { status != .working && seen != true }
+}
+
+/// Where a comment was made: a spot in a window, found again by window, page and title.
+struct Anchor: Codable, Equatable {
+    var windowId: UInt32
+    var app: String
+    var bundleId: String?
+    var title: String
+    var url: String?
+    var rect: CGRect         // relative to the window's top-left corner
 }
 
 /// Comments and recent captures, kept in Application Support so they survive a restart.
@@ -46,14 +86,20 @@ final class Store {
         // A run that was in progress when Tweak quit won't report back.
         comments = saved.comments.map { c in
             var c = c
-            if c.status == .working { c.status = .failed; c.summary = "Tweak quit before the agent finished." }
+            if c.status == .working {
+                c.status = .failed
+                c.summary = "Tweak quit before the agent finished."
+            } else if c.conversation == nil, c.closed == nil {
+                c.closed = c.finished ?? c.created   // from before conversations could be closed
+            }
+            if c.conversation == nil { c.conversation = c.id }
             return c
         }
         captures = saved.captures.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     private func save() {
-        let saved = Saved(comments: Array(comments.prefix(100)), captures: captures.prefix(20).map(\.path))
+        let saved = Saved(comments: Array(comments.prefix(300)), captures: captures.prefix(20).map(\.path))
         if let data = try? JSONEncoder().encode(saved) { try? data.write(to: file) }
         onChange?()
     }
@@ -63,6 +109,12 @@ final class Store {
         save()
     }
 
+    /// A comment from the browser: new, or asked again there.
+    func put(_ c: Comment) {
+        comments.removeAll { $0.id == c.id }
+        add(c)
+    }
+
     func update(_ id: String, _ change: (inout Comment) -> Void) {
         guard let i = comments.firstIndex(where: { $0.id == id }) else { return }
         change(&comments[i])
@@ -70,6 +122,28 @@ final class Store {
     }
 
     func comment(_ id: String) -> Comment? { comments.first { $0.id == id } }
+
+    // MARK: conversations
+
+    /// The latest comment of each conversation, newest first. Earlier turns are in its `thread`.
+    var conversations: [Comment] {
+        var seen = Set<String>()
+        return comments.filter { seen.insert($0.conversationId).inserted }
+    }
+
+    var openConversations: [Comment] { conversations.filter { $0.closed == nil } }
+
+    func conversation(_ id: String) -> Comment? { comments.first { $0.conversationId == id } }
+
+    func setClosed(_ conversation: String, _ closed: Bool, seen: Bool? = true) {
+        guard let c = self.conversation(conversation) else { return }
+        update(c.id) { $0.closed = closed ? Date() : nil; $0.seen = seen }
+    }
+
+    func markSeen(_ conversation: String) {
+        guard let c = self.conversation(conversation), c.status != .working, c.seen != true else { return }
+        update(c.id) { $0.seen = true }
+    }
 
     func addCapture(_ url: URL) {
         captures.removeAll { $0 == url }

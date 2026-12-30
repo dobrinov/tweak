@@ -410,7 +410,7 @@ final class Composer: NSObject, NSTextViewDelegate {
 
     private func updateState() {
         prompt.stringValue = ask ? "What do you want to know?" : "What should change?"
-        placeholder.stringValue = ask ? "Which component renders this?" : "Make this a primary button…"
+        placeholder.stringValue = ask ? "Ask anything, or just press ↵ for “\(Comment.defaultQuestion)”" : "Make this a primary button…"
         placeholder.isHidden = !textView.string.isEmpty
         let noProject = target == .none
         if !ask && noProject {
@@ -420,7 +420,9 @@ final class Composer: NSObject, NSTextViewDelegate {
         } else {
             hint.isHidden = true
         }
-        sendButton.isEnabled = !textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !(noProject && !ask)
+        // An empty question is fine; an empty change isn't.
+        let empty = textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        sendButton.isEnabled = ask || !(empty || noProject)
         panel?.layoutIfNeeded()
     }
 
@@ -460,8 +462,9 @@ final class Composer: NSObject, NSTextViewDelegate {
     }
 
     private func submit() {
-        let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, sendButton.isEnabled else { return }
+        guard sendButton.isEnabled else { return }
+        let typed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = typed.isEmpty ? Comment.defaultQuestion : typed
         let id = "mac-" + UUID().uuidString.prefix(8).lowercased()
         let shot = image.flatMap { Capture.saveForAgent($0, id: id) }
 
@@ -483,7 +486,7 @@ final class Composer: NSObject, NSTextViewDelegate {
         case .auto(let name, let f, _, _): folder = f; projectName = name
         }
         let comment = Comment(id: id, text: text, ask: ask, status: .working, progress: "Sending…", app: picked.app, target: picked.label,
-                              url: picked.url, project: projectName, folder: folder, screenshot: shot?.path, thread: thread, created: Date())
+                              url: picked.url, project: projectName, folder: folder, screenshot: shot?.path, thread: thread, created: Date(), conversation: id, anchor: picked.spot?.anchor)
         send(self, msg, comment)
         close()
     }

@@ -4,7 +4,7 @@ import path from "node:path";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { localPort, resolveProject } from "./project.js";
+import { listenerFor, localPort, resolveProject } from "./project.js";
 import { buildPrompt, runBatch } from "./agent.js";
 import { startServer } from "./server.js";
 
@@ -17,6 +17,15 @@ test("localPort only accepts local hosts", () => {
   assert.equal(localPort("http://localhost/"), 80);
   assert.equal(localPort("https://northwind.example/pricing"), null);
   assert.equal(localPort("not a url"), null);
+});
+
+test("with two servers on a port, the page belongs to the one on its address", async () => {
+  const both = [{ pid: 1, address: "*" }, { pid: 2, address: "127.0.0.1" }];
+  assert.equal(listenerFor("127.0.0.1", both), 2);
+  assert.equal(listenerFor("localhost", both), 2);
+  assert.equal(listenerFor("[::1]", both), 1);
+  assert.equal(listenerFor("localhost", [{ pid: 3, address: "[::1]" }, both[0]]), 3);
+  assert.equal(listenerFor("localhost", []), null);
 });
 
 test("buildPrompt includes every comment and trims long HTML", () => {
@@ -305,7 +314,9 @@ test("local pages connect only as the dev helper, and answer inspect requests", 
   const port = wss.address().port;
   const res = await fetch(`http://127.0.0.1:${port}/tweak.js`);
   assert.equal(res.status, 200);
-  assert.match(await res.text(), /__tweakHelper/);
+  const script = await res.text();
+  assert.match(script, /__tweakHelper/);
+  assert.match(script, /__tweakInspect = /);
 
   const open = (ws) => new Promise((r) => ws.once("open", r));
   const next = (ws, pred) => new Promise((r) => ws.on("message", (raw) => { const m = JSON.parse(raw); if (pred(m)) r(m); }));
@@ -342,5 +353,124 @@ test("local pages connect only as the dev helper, and answer inspect requests", 
 
   page.close();
   app.close();
+  wss.close();
+});
+
+test("a browser that comes with Tweak answers for any page, and shares its comments with the Mac app", async () => {
+  const wss = await startServer({
+    port: 0,
+    log: () => {},
+    run: ({ comments, onEvent }) => {
+      setImmediate(() => onEvent({ type: "done", commentId: comments[0].id, summary: "Yes.", answer: "Yes.", files: [] }));
+      return { stop() {} };
+    },
+  });
+  const connect = async (origin) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${wss.address().port}`, origin ? { origin } : {});
+    ws.got = [];
+    ws.on("message", (raw) => ws.got.push(JSON.parse(raw)));
+    await new Promise((r) => ws.once("open", r));
+    ws.say = (msg) => ws.send(JSON.stringify(msg));
+    ws.wait = async (pred) => {
+      for (let i = 0; i < 200; i += 1) {
+        const m = ws.got.find(pred);
+        if (m) return m;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error("no such message");
+    };
+    return ws;
+  };
+  const app = await connect();
+  const circle = await connect("chrome-extension://circle");
+  const chrome = await connect("chrome-extension://chrome");
+  circle.say({ type: "browserHello", browser: "circle" });
+  let knows = true;
+  circle.on("message", (raw) => {
+    const m = JSON.parse(raw);
+    if (m.type === "inspect") circle.say({ type: "inspectResult", requestId: m.requestId, found: knows, selector: "h1", seen: [m.url, m.rect, m.page] });
+  });
+  const rect = { x: 1, y: 2, width: 3, height: 4 };
+  const page = { x: 0, y: 0, width: 900, height: 700 };
+  const ask = { type: "inspect", url: "https://shop.example/", rect, page };
+
+  app.say({ ...ask, id: 1, browser: "circle" });
+  const found = await app.wait((m) => m.replyTo === 1);
+  assert.deepEqual([found.found, found.via, found.seen], [true, "circle", ["https://shop.example/", rect, page]]);
+  assert.ok(!chrome.got.some((m) => m.type === "inspect"));
+
+  knows = false;
+  app.say({ ...ask, id: 2, browser: "circle" });
+  const nothing = await app.wait((m) => m.replyTo === 2);
+  assert.deepEqual([nothing.found, nothing.via], [false, "circle"]);
+
+  // Another browser: nobody to ask, and no port to look for a helper on.
+  app.say({ ...ask, id: 3 });
+  const nobody = await app.wait((m) => m.replyTo === 3);
+  assert.deepEqual([nobody.found, nobody.via, nobody.helpers], [false, undefined, 0]);
+
+  // A comment sent in the browser reaches the app before its result does.
+  circle.say({ type: "sendBatch", id: 1, noProject: true, url: "https://shop.example/", comments: [{ id: "c1", mode: "ask", text: "Why?", selector: "h1", html: "<h1>" }] });
+  await app.wait((m) => m.type === "done" && m.commentId === "c1");
+  const about = app.got.filter((m) => m.type === "sent" || m.commentId === "c1");
+  assert.deepEqual(about.map((m) => m.type), ["sent", "done"]);
+  assert.deepEqual([about[0].browser, about[0].comments[0].text, about[0].comments[0].url], ["circle", "Why?", "https://shop.example/"]);
+  assert.ok(!circle.got.some((m) => m.type === "sent"));
+
+  // Done with it in one place is done with it in the other; the sender isn't told.
+  app.say({ type: "resolved", commentId: "c1", resolved: false });
+  assert.equal((await circle.wait((m) => m.type === "resolved")).resolved, false);
+  circle.say({ type: "resolved", commentId: "c1" });
+  assert.equal((await app.wait((m) => m.type === "resolved")).resolved, true);
+  assert.equal(app.got.filter((m) => m.type === "resolved").length, 1);
+
+  for (const ws of [app, circle, chrome]) ws.close();
+  wss.close();
+});
+
+test("after a reconnect, sync tells the app what happened to its comments", async () => {
+  let finish;
+  const wss = await startServer({
+    port: 0,
+    log: () => {},
+    run: ({ comments, onEvent }) => {
+      if (comments[0].id === "bad") throw new Error("no agent");
+      finish = () => onEvent({ type: "done", commentId: comments[0].id, summary: "Yes.", answer: "**Yes.**", files: [] });
+      return { stop() {} };
+    },
+  });
+  const connect = async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${wss.address().port}`);
+    await new Promise((r) => ws.once("open", r));
+    const ask = (msg) => new Promise((resolve) => {
+      ws.on("message", function on(raw) {
+        const m = JSON.parse(raw);
+        if (m.replyTo === msg.id) { ws.off("message", on); resolve(m); }
+      });
+      ws.send(JSON.stringify(msg));
+    });
+    return { ws, ask };
+  };
+
+  const first = await connect();
+  const sent = await first.ask({ id: 1, type: "sendBatch", noProject: true, comments: [{ id: "q", mode: "ask", text: "?", html: "" }] });
+  assert.equal(sent.type, "accepted");
+  assert.deepEqual((await first.ask({ id: 2, type: "sync", ids: ["q", "lost"] })).comments, { q: { state: "running" }, lost: { state: "unknown" } });
+
+  // The connection drops, and the answer arrives while nobody is listening.
+  first.ws.terminate();
+  finish();
+  const second = await connect();
+  const { comments } = await second.ask({ id: 1, type: "sync", ids: ["q"] });
+  assert.equal(comments.q.state, "finished");
+  assert.equal(comments.q.event.type, "done");
+  assert.equal(comments.q.event.answer, "**Yes.**");
+
+  // Accepted, but the agent can't start: that's a result too, not silence.
+  const failed = new Promise((r) => second.ws.on("message", (raw) => { const m = JSON.parse(raw); if (m.type === "failed") r(m); }));
+  await second.ask({ id: 2, type: "sendBatch", noProject: true, comments: [{ id: "bad", mode: "ask", text: "?", html: "" }] });
+  assert.match((await failed).reason, /no agent/);
+  assert.equal((await second.ask({ id: 3, type: "sync", ids: ["bad"] })).comments.bad.state, "finished");
+  second.ws.close();
   wss.close();
 });

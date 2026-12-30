@@ -15,8 +15,10 @@ import { watchFolder } from "./watch.js";
 
 export const DEFAULT_PORT = 47321;
 const HELPER = fileURLToPath(new URL("./helper.js", import.meta.url));
+const INSPECTOR = fileURLToPath(new URL("../extension/inspect.js", import.meta.url));
 const INSPECT_TIMEOUT = 700;
 const STARTED = Date.now();
+const MAX_OUTCOMES = 500;
 
 // Pages on your own machine may connect, but only as the dev helper (see helper.js):
 // they can answer "what's here?" and nothing else. Other websites are refused.
@@ -38,7 +40,7 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && new URL(req.url, "http://localhost").pathname === "/tweak.js") {
       res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-      return res.end(readFileSync(HELPER));
+      return res.end(readFileSync(INSPECTOR) + "\n" + readFileSync(HELPER));
     }
     servePlayground(req, res, playground).catch(() => res.writeHead(500).end());
   });
@@ -50,11 +52,23 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
   const inspecting = new Map(); // requestId -> {resolve}
   let inspectId = 0;
 
-  // Asks the helpers on the page's port what's at a spot on the screen; the most
-  // recently active page answers first, and the first one that finds something wins.
-  const inspect = (msg) => {
+  // What's at a spot on the screen? A browser that comes with Tweak (Circle) can tell for
+  // any page. Otherwise the helpers on the page's port are asked.
+  const inspect = async (msg) => {
+    const browsers = msg.browser ? [...wss.clients].filter((c) => c.readyState === c.OPEN && c.browser === msg.browser) : [];
+    if (browsers.length) {
+      const result = await ask(browsers, msg);
+      if (result.found) return { ...result, via: msg.browser };
+    }
     const port = localPort(msg.url);
-    const candidates = [...helpers].filter(([, h]) => h.port === port).sort((a, b) => b[1].active - a[1].active);
+    const pages = port ? [...helpers].filter(([, h]) => h.port === port).sort((a, b) => b[1].active - a[1].active) : [];
+    const result = await ask(pages.map(([ws]) => ws), msg);
+    // Such a browser doesn't need the helper, so don't suggest adding it.
+    return browsers.length ? { ...result, via: msg.browser } : result;
+  };
+
+  // The first one that finds something wins.
+  const ask = (candidates, msg) => {
     if (!candidates.length) return Promise.resolve({ found: false, helpers: 0 });
     return new Promise((resolve) => {
       let left = candidates.length;
@@ -65,14 +79,14 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
         resolve({ ...result, helpers: candidates.length });
       };
       const timer = setTimeout(() => finish({ found: false, reason: "timeout" }), INSPECT_TIMEOUT);
-      for (const [ws] of candidates) {
+      for (const ws of candidates) {
         const requestId = `i${++inspectId}`;
         ids.push(requestId);
         inspecting.set(requestId, (result) => {
           if (result.found) finish(result);
           else if (--left === 0) finish(result);
         });
-        ws.send(JSON.stringify({ type: "inspect", requestId, rect: msg.rect, area: Boolean(msg.area) }));
+        ws.send(JSON.stringify({ type: "inspect", requestId, url: msg.url, rect: msg.rect, page: msg.page, area: Boolean(msg.area) }));
       }
     });
   };
@@ -109,6 +123,14 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
   };
   wss.on("close", () => server.close());
   const running = new Map(); // commentId -> {stop, folder}
+  // commentId -> {state: "running"} or {state: "finished", event}: what "sync" answers with, so an
+  // app that lost its connection learns what it missed.
+  const outcomes = new Map();
+  const remember = (id, outcome) => {
+    outcomes.delete(id); // re-added last, so the oldest go first
+    outcomes.set(id, outcome);
+    if (outcomes.size > MAX_OUTCOMES) outcomes.delete(outcomes.keys().next().value);
+  };
 
   // A page served by this bridge is the playground; anything else is looked up by its port.
   const projectFor = async (url) => {
@@ -122,7 +144,11 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
     if (origin && isLocalPage(origin)) return helperConnection(ws, origin);
     const send = (msg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
     const broadcast = (msg) => {
+      if (msg.type === "done" || msg.type === "failed") remember(msg.commentId, { state: "finished", event: msg });
       for (const client of wss.clients) if (client.readyState === client.OPEN) client.send(JSON.stringify(msg));
+    };
+    const others = (msg) => {
+      for (const client of wss.clients) if (client !== ws && client.readyState === client.OPEN && !helpers.has(client)) client.send(JSON.stringify(msg));
     };
     // pid, folder and start time let the Mac app spot a bridge left over from an older build of itself.
     send({ type: "hello", version: VERSION, agent: "Claude Code", pid: process.pid, dir: path.dirname(HELPER), started: STARTED });
@@ -136,7 +162,14 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
       } catch {
         return;
       }
-      const reply = (body) => send({ ...body, replyTo: msg.id });
+      let accepted = false;
+      const reply = (body) => {
+        if (body.type === "accepted") accepted = true;
+        send({ ...body, replyTo: msg.id });
+      };
+      // Known from the moment it arrives, before looking up its project.
+      const starting = msg.type === "sendBatch" ? (msg.comments || []).map((c) => c.id) : msg.type === "buildDemo" ? [String(msg.demoId || "")] : [];
+      for (const id of starting) remember(id, { state: "running" });
       try {
         switch (msg.type) {
           case "resolveProject": {
@@ -147,6 +180,15 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
             // The Mac app may name the folder itself (a project picked for a native app).
             const project = msg.noProject ? null : msg.folder ? await projectForFolder(msg.folder) : await projectFor(msg.url);
             let comments = msg.comments;
+            // The Mac app lists what was asked in the browser too.
+            if (origin) {
+              others({
+                type: "sent",
+                browser: ws.browser || null,
+                project: project && { name: project.name, folder: project.folder },
+                comments: comments.map(({ id, text, mode, selector, url, thread }) => ({ id, text, mode, selector, url: url || msg.url, thread })),
+              });
+            }
             if (!project) {
               const edits = comments.filter((c) => c.mode !== "ask");
               for (const c of edits) broadcast({ type: "failed", commentId: c.id, reason: "This site isn't running on your machine, so there is no code to edit. Switch the comment to Ask." });
@@ -178,6 +220,7 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
           case "buildDemo": {
             // A recorded demo (from the Mac app) becomes a clickable prototype.
             if (!isDemoFolder(msg.folder)) {
+              outcomes.delete(String(msg.demoId || ""));
               reply({ type: "error", message: "That isn't a Tweak demo folder." });
               break;
             }
@@ -224,6 +267,12 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
             reply({ type: "ok" });
             break;
           }
+          case "sync": {
+            // After a reconnect: how are these comments doing? "unknown" never got here.
+            const ids = Array.isArray(msg.ids) ? msg.ids : [];
+            reply({ type: "synced", comments: Object.fromEntries(ids.map((id) => [id, outcomes.get(id) || { state: "unknown" }])) });
+            break;
+          }
           case "stop": {
             running.get(msg.commentId)?.stop();
             reply({ type: "ok" });
@@ -240,12 +289,32 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
             reply({ type: "inspected", ...(await inspect(msg)) });
             break;
           }
+          case "browserHello": {
+            ws.browser = String(msg.browser || "").slice(0, 40);
+            break;
+          }
+          case "inspectResult": {
+            const { type: _t, requestId, ...result } = msg;
+            inspecting.get(requestId)?.(result);
+            break;
+          }
+          case "resolved": {
+            // Done with a comment, in the browser or in the Mac app: the other one hears of it.
+            others({ type: "resolved", commentId: msg.commentId, resolved: msg.resolved !== false });
+            break;
+          }
           case "pong":
             break;
           default:
             reply({ type: "error", message: `Unknown message type: ${msg.type}` });
         }
       } catch (err) {
+        for (const id of starting) {
+          if (running.has(id)) continue;
+          // Once accepted, the app waits for a result, not for another reply.
+          if (accepted) broadcast({ type: "failed", commentId: id, reason: `Could not start the agent: ${err.message}` });
+          else outcomes.delete(id);
+        }
         reply({ type: "error", message: err.message });
       }
     });

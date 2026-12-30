@@ -23,9 +23,11 @@ struct Picked {
     var details: String      // the long description the agent gets
     var selector: String?
     var isArea = false
+    var page: CGRect?           // where the web page is on the screen
     var component: String?      // from the dev helper: PayButton
     var source: String?         // src/InvoiceFooter.tsx:41
     var helperMissing = false   // a localhost page without the dev helper
+    var spot: Spot?             // where the conversation's marker goes
 }
 
 enum Inspector {
@@ -134,6 +136,32 @@ enum Inspector {
         return nil
     }
 
+    /// The page an element belongs to, from the accessibility tree only (never asks the browser).
+    static func pageURL(of el: AXUIElement) -> String? {
+        var cur: AXUIElement? = el
+        var depth = 0
+        while let c = cur, depth < 60 {
+            if string(c, kAXRoleAttribute) == "AXWebArea", let u: NSURL = attr(c, kAXURLAttribute) { return u.absoluteString }
+            cur = parent(c)
+            depth += 1
+        }
+        return nil
+    }
+
+    /// Where the page an element belongs to is on the screen.
+    static func pageFrame(of el: AXUIElement) -> CGRect? {
+        var cur: AXUIElement? = el
+        var found: CGRect?
+        var depth = 0
+        while let c = cur, depth < 60 {
+            // The outermost one: frames inside a page are web areas too.
+            if string(c, kAXRoleAttribute) == "AXWebArea" { found = frame(c) ?? found }
+            cur = parent(c)
+            depth += 1
+        }
+        return found
+    }
+
     // MARK: describing
 
     static func label(_ el: AXUIElement) -> String {
@@ -205,7 +233,7 @@ enum Inspector {
         let f = frame(el) ?? window.frame
         let bundle = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier
         return Picked(element: el, frame: f, app: window.app, bundleId: bundle, window: window.title,
-                      url: url(for: el, pid: window.pid), label: label(el), details: describe(el), selector: selector(el))
+                      url: url(for: el, pid: window.pid), label: label(el), details: describe(el), selector: selector(el), page: pageFrame(of: el))
     }
 
     /// A box the user drew: sample a grid inside it and describe what's on top there.
@@ -238,7 +266,7 @@ enum Inspector {
         let bundle = win.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.bundleIdentifier }
         return Picked(element: nil, frame: rect, app: win?.app ?? "the screen", bundleId: bundle, window: win?.title ?? "",
                       url: url, label: "area \(Int(rect.width))×\(Int(rect.height))", details: lines.joined(separator: "\n"),
-                      selector: nil, isArea: true)
+                      selector: nil, isArea: true, page: seen.lazy.compactMap(pageFrame(of:)).first)
     }
 
     static func pickWindow(_ w: ScreenWindow) -> Picked {
@@ -256,13 +284,18 @@ enum Inspector {
 }
 
 enum Browser {
+    /// Circle comes with Tweak inside: it can say what's on any page, without the dev helper.
+    static func isCircle(_ id: String?) -> Bool {
+        id == "dev.circlebrowser.Circle" || id?.hasPrefix("dev.circlebrowser.Circle.") == true
+    }
+
     static func isChromium(_ id: String) -> Bool {
         ["com.google.Chrome", "com.google.Chrome.canary", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.brave.Browser",
          "com.microsoft.edgemac", "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "org.chromium.Chromium", "com.operasoftware.Opera"].contains(id)
     }
 
     static func isBrowser(_ id: String) -> Bool {
-        isChromium(id) || ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition",
+        isChromium(id) || isCircle(id) || ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition",
                            "app.zen-browser.zen", "com.kagi.kagimacOS"].contains(id)
     }
 
