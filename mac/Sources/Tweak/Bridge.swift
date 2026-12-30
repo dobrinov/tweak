@@ -6,7 +6,7 @@ import Foundation
 final class Bridge: NSObject {
     static let port = Int(ProcessInfo.processInfo.environment["TWEAK_PORT"] ?? "") ?? 47321
     /// Comments from the Mac app need the bridge to know `source: "mac"`, `folder` and screenshots.
-    static let minVersion = "0.7.0"
+    static let minVersion = "0.9.0"
 
     var onEvent: (([String: Any]) -> Void)?
     /// Connected, or connected again: time to ask what happened to the comments that are out.

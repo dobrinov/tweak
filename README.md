@@ -67,6 +67,10 @@ To bring Circle's copy up to date, run `cargo xtask tweak` in a Circle checkout 
 
 A menu bar app that does what the extension does, in every app, plus screenshots and GIFs. Design: https://claude.ai/artifact/5FhoBd3osLtnVmnwj6RD2x
 
+**[Download it](https://github.com/dobrinov/tweak/releases/latest)** (macOS 14 or later), open the disk image and drag Tweak to Applications. It needs [Node.js](https://nodejs.org) 20 or later and [Claude Code](https://claude.com/claude-code), signed in. To update, download it again.
+
+Or build it yourself:
+
 ```sh
 npm install
 mac/build.sh --install   # builds mac/build/Tweak.app, copies it to ~/Applications and starts it
@@ -74,7 +78,7 @@ mac/build.sh --install   # builds mac/build/Tweak.app, copies it to ~/Applicatio
 
 It runs the bridge itself (Node and `claude` must be on your PATH). If an older `npm run bridge` is already on port 47321, stop it.
 
-Grant **Accessibility** (to know what you point at) and **Screen Recording** (pictures) in System Settings › Privacy & Security. Signed ad hoc, macOS forgets these on every rebuild. Signed with your Apple Development identity, they stay (the first build asks to use the key: Always Allow).
+Grant **Accessibility** (to know what you point at) and **Screen Recording** (pictures) in System Settings › Privacy & Security. When you build it yourself, signed ad hoc, macOS forgets these on every rebuild. Signed with your Apple Development identity, they stay (the first build asks to use the key: Always Allow).
 
 - **⌥⇧C** point and comment, **⌥⇧A** ask: hover to highlight, click to pick, drag for an area, **W** window, **F** whole screen, **↑/↓** parent/child, **⇥** Edit/Ask, **esc** cancel. A localhost page in the browser finds its project from the port. For any other app, pick its project folder in the comment box (remembered per app).
 - **⌥⇧C** comments start on **Ask** when there's no project to edit, and switch to Edit as soon as one is found or picked. While picking, scroll (or **↑/↓**) walks up and down the element hierarchy, skipping wrappers the same size as what's highlighted.
@@ -85,6 +89,8 @@ Grant **Accessibility** (to know what you point at) and **Screen Recording** (pi
 - Tweak reconnects to its bridge when that goes quiet, asks it what happened to the comments that are out, and sends again what never arrived.
 - **Component and source line**: add the dev helper to your app, in development only: `<script src="http://127.0.0.1:47321/tweak.js" async></script>` (or click **Add Tweak's dev helper…** in the comment box and the agent adds it). Then a pick on that page tells the agent the element, its HTML, and the React, Vue, Svelte or Angular component and the file that renders it. Pages connect to the bridge only as helpers: they can answer what's at a spot on the screen, nothing else.
 - `open tweak://comment` (also `ask`, `screenshot`, `record`, `repeat`, `demo`, `settings`; `record?area=x,y,w,h` starts from an area) for Raycast, Alfred or scripts.
+
+To make a release: set the version (`package.json`, `bridge/server.js`), run `mac/release.sh`, which signs and notarizes the disk image, then publish that and `SHA256SUMS.txt` as a GitHub release.
 
 Not in yet: Retouch, scrolling screenshots and GIF trimming.
 

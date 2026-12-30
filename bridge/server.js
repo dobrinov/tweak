@@ -31,7 +31,7 @@ export function isLocalPage(origin) {
   }
 }
 const HELPER_MESSAGES = new Set(["helperHello", "inspectResult", "pong"]);
-const VERSION = "0.7.0";
+const VERSION = "0.9.0";
 // Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
 const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 
