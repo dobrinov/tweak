@@ -84,6 +84,7 @@ export function describeStep(s) {
       `Recorded area: ${Math.round(s.viewport.w)}×${Math.round(s.viewport.h)} points (${s.device === "web" ? "the browser's page area, without its toolbar" : "the app's window"}); the screenshot shows exactly this.`,
     );
   else if (s.windowSize) lines.push(`Window: ${Math.round(s.windowSize.w)}×${Math.round(s.windowSize.h)} points.`);
+  if (s.caption) lines.push(`Caption suggested while doing it: ${s.caption}`);
   if (s.element?.describe) lines.push(`Element (macOS accessibility):\n${String(s.element.describe).slice(0, 1200)}`);
   if (s.dom) lines.push(`From the page (Tweak's dev helper):\n${String(s.dom).slice(0, 2500)}`);
   if (s.screenshot) lines.push(`Screenshot at this moment: ${s.screenshot}${s.shot ? ` (${s.shot.width}×${s.shot.height} px)` : ""}`);
@@ -100,6 +101,9 @@ export function buildDemoPrompt({ recording, folder, project, assets = [] }) {
       ? `The app's source code is in ${project} (read only: never change, create or delete anything there). Use it for exact copy, colors, spacing, fonts and icons.`
       : "You don't have the app's source code: work from the screenshots and the element details.",
     recording.title ? `The user calls this demo: ${recording.title}` : "",
+    recording.instruction
+      ? `Claude did this demo for the user, from this instruction:\n<instruction>\n${recording.instruction}\n</instruction>\nIt was finding its way around, so expect detours and second tries: keep only the path that shows what the instruction asks for. Start from the captions it suggested.`
+      : "",
     recording.notes ? `Notes from the user: ${recording.notes}` : "",
     `Devices in the recording: ${devices.join(", ") || "web"}.`,
     "",

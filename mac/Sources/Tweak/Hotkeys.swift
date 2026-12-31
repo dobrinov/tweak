@@ -72,7 +72,7 @@ enum Action: String, CaseIterable, Codable {
         case .screenshot: return "Area, window, element or whole screen"
         case .record: return "Press again to stop"
         case .repeatArea: return "Same region, no dragging: handy for before and after"
-        case .demo: return "Click through your app; Claude builds a clickable prototype of it"
+        case .demo: return "Click through your app, or tell Claude what to show; you get a clickable prototype"
         }
     }
 

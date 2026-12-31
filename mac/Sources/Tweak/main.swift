@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Recorder.renderPreview(to: dir)
             ConversationWindow.renderPreviews(to: dir)
             Toast.renderPreview(to: dir)
+            DemoSetup.renderPreviews(to: dir)
+            DemoHUD.renderPreview(to: dir, bridge: bridge)
             exit(0)
         }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -82,7 +84,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     run(.record)
                 }
             case "repeat": run(.repeatArea)
-            case "demo": run(.demo)
+            case "demo":
+                // tweak://demo?show=… fills in what Claude should show. A web page can open this
+                // link too, so it only fills it in: you pick the app and start it.
+                let show = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "show" }?.value
+                if let show, DemoRecorder.current == nil, DemoSetup.current == nil { demo(show: String(show.prefix(1000))) } else { run(.demo) }
             case "settings": openSettings()
             default: break
             }
@@ -166,6 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// After (re)connecting: catch up on results we missed, and send what never arrived.
     private func syncComments() {
+        // Claude's demo ended with the connection it ran on.
+        if let driver = DemoDriver.current, driver.accepted { driven(driver, ["summary": "The connection to Claude Code broke."]) }
         let ids = Store.shared.comments.filter { $0.status == .working }.map(\.id)
         guard !ids.isEmpty else { return }
         bridge.send(["type": "sync", "ids": ids], timeout: 10) { [weak self] reply in
@@ -216,16 +224,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: demo
 
     /// ⌥⇧D: pick the app to record; again (or Record) starts it; again finishes it.
-    private func demo() {
+    private func demo(show: String = "") {
         if let d = DemoRecorder.current { finishDemo(d); return }
         if let setup = DemoSetup.current { startDemo(setup.targets); return }
         guard Inspector.trusted else { needAccessibility(); return }
         guard Capture.hasAccess else { needScreenRecording(); return }
         pickDemoApp { [weak self] target in
             guard let self, let target else { return }
-            let setup = DemoSetup(first: target)
+            let setup = DemoSetup(first: target, instruction: show)
             DemoSetup.current = setup
             setup.onRecord = { [weak self] targets in self?.startDemo(targets) }
+            setup.onInstruct = { [weak self] targets, text in self?.startDemo(targets, instruction: text) }
             setup.onCancel = { DemoSetup.current?.close() }
             setup.onAddApp = { [weak self, weak setup] in
                 setup?.hide()
@@ -244,13 +253,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func startDemo(_ targets: [DemoTarget]) {
+    private func startDemo(_ targets: [DemoTarget], instruction: String? = nil) {
         DemoSetup.current?.close()
         guard !targets.isEmpty else { return }
-        let d = DemoRecorder(bridge: bridge, targets: targets)
+        let d = DemoRecorder(bridge: bridge, targets: targets, instruction: instruction)
         d.onChange = { [weak self] in self?.updateIcon() }
         d.onFinishRequest = { [weak self, weak d] in if let d { self?.finishDemo(d) } }
         d.onDiscardRequest = { [weak self, weak d] in
+            DemoDriver.current?.stop()
             d?.discard()
             self?.updateIcon()
             Card.show(title: "Demo discarded", subtitle: nil, tint: nil, seconds: 3)
@@ -258,9 +268,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DemoRecorder.current = d
         d.start()
         updateIcon()
+        guard let instruction else { return }
+        let driver = DemoDriver(recorder: d, bridge: bridge, instruction: instruction)
+        DemoDriver.current = driver
+        driver.start { [weak self, weak d] reason in
+            DemoDriver.current?.stop()
+            d?.discard()
+            self?.updateIcon()
+            Card.show(title: "Claude can't do the demo", subtitle: reason, tint: .systemRed, seconds: 15)
+        }
+    }
+
+    /// Claude is done, or gave up. Done: straight on to the prototype. Otherwise it's your call.
+    private func driven(_ driver: DemoDriver, _ msg: [String: Any]) {
+        let d = driver.recorder
+        driver.stop()
+        guard DemoRecorder.current === d else { return }
+        let title = (msg["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = title.isEmpty ? Self.truncate(driver.instruction, 60) : title
+        Task { @MainActor in
+            let any = await d.finish()
+            updateIcon()
+            if any, (msg["finished"] as? Bool) == true { buildDemo(d, title: name, notes: ""); return }
+            let why = msg["summary"] as? String
+            guard any else {
+                d.discard()
+                Card.show(title: "Claude couldn't do the demo", subtitle: why, tint: .systemRed, seconds: 20)
+                return
+            }
+            Card.show(title: "Claude didn't finish the demo", subtitle: why, tint: .systemRed, buttons: [
+                .init(title: "Discard") { d.discard() },
+                .init(title: "Build what's there", primary: true) { self.buildDemo(d, title: name, notes: "") },
+            ], seconds: nil)
+        }
     }
 
     private func finishDemo(_ d: DemoRecorder) {
+        DemoDriver.current?.stop()
         Task { @MainActor in
             guard await d.finish() else {
                 d.discard()
@@ -270,17 +314,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             updateIcon()
             guard let (title, notes) = askDemoDetails(d) else { d.discard(); return }
-            let msg = d.build(title: title, notes: notes)
-            send(msg, Comment(id: d.id, text: "Demo: \(title)", ask: false, status: .working, progress: "Building the prototype…",
-                              app: d.apps.joined(separator: " + "), target: "\(d.count) steps", url: d.localURL, project: nil, folder: nil,
-                              screenshot: nil, thread: nil, created: Date()))
-            // Stays up until the prototype is ready, with what Claude is doing right now.
-            let id = d.id
-            demoCards[id] = Card.show(title: "Building the prototype: \(title)",
-                                      subtitle: "Claude is going through your \(d.count) steps. This usually takes a minute or two; the prototype opens from here when it's ready.",
-                                      buttons: [.init(title: "Stop") { [weak self] in self?.bridge.send(["type": "stop", "commentId": id]) { _ in } }],
-                                      seconds: nil)
+            buildDemo(d, title: title, notes: notes)
         }
+    }
+
+    private func buildDemo(_ d: DemoRecorder, title: String, notes: String) {
+        let msg = d.build(title: title, notes: notes)
+        send(msg, Comment(id: d.id, text: "Demo: \(title)", ask: false, status: .working, progress: "Building the prototype…",
+                          app: d.apps.joined(separator: " + "), target: "\(d.count) steps", url: d.localURL, project: nil, folder: nil,
+                          screenshot: nil, thread: nil, created: Date()))
+        // Stays up until the prototype is ready, with what Claude is doing right now.
+        let id = d.id
+        demoCards[id] = Card.show(title: "Building the prototype: \(title)",
+                                  subtitle: "Claude is going through your \(d.count) steps. This usually takes a minute or two; the prototype opens from here when it's ready.",
+                                  buttons: [.init(title: "Stop") { [weak self] in self?.bridge.send(["type": "stop", "commentId": id]) { _ in } }],
+                                  seconds: nil)
     }
 
     private var demoCards: [String: Card] = [:]
@@ -325,9 +373,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Store.shared.update(c.id) { $0.files = [file.path]; $0.closed = Date() }   // it's in Recent captures now
         Store.shared.addCapture(file)
         Card.show(title: "Prototype ready: \(name)", subtitle: c.summary, tint: nil, buttons: [
+            .init(title: "GIF") { [weak self] in self?.film(file, .gif) },
+            .init(title: "Video") { [weak self] in self?.film(file, .video) },
             .init(title: "Show") { NSWorkspace.shared.activateFileViewerSelecting([file]) },
             .init(title: "Open", primary: true) { NSWorkspace.shared.open(file) },
-        ], seconds: 20, onClick: { NSWorkspace.shared.open(file) })
+        ], seconds: 60, onClick: { NSWorkspace.shared.open(file) })
+    }
+
+    private var filming = Set<URL>()
+
+    /// A demo as a video or GIF: saved next to it, and copied, ready to paste where it's going.
+    private func film(_ page: URL, _ kind: DemoFilm.Kind) {
+        guard !filming.contains(page) else { return }
+        filming.insert(page)
+        Task { @MainActor in
+            defer { filming.remove(page) }
+            var task: Task<URL, Error>?
+            let card = Card.show(title: "Making a \(kind.name) of the demo", subtitle: "Starting", buttons: [.init(title: "Stop") { task?.cancel() }], seconds: nil)
+            defer { card.close() }
+            let work = Task { try await DemoFilm.make(kind, of: page, in: Capture.saveFolder) { p in card.update(subtitle: "\(Int(p * 100)) %") } }
+            task = work
+            do {
+                let url = try await work.value
+                Self.copy(url)
+                Store.shared.addCapture(url)
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
+                Card.show(title: "\(kind == .gif ? "GIF" : "Video") copied: paste it anywhere", subtitle: "\(size) · also saved to \(url.deletingLastPathComponent().lastPathComponent)",
+                          image: kind == .gif ? NSImage(contentsOf: url) : nil, buttons: [
+                    .init(title: "Show") { NSWorkspace.shared.activateFileViewerSelecting([url]) },
+                    .init(title: "Open", primary: true) { NSWorkspace.shared.open(url) },
+                ], seconds: 12, onClick: { NSWorkspace.shared.open(url) })
+            } catch is CancellationError {
+            } catch {
+                Card.show(title: "Couldn't make the \(kind.name)", subtitle: error.localizedDescription, tint: .systemRed, seconds: 15)
+            }
+        }
+    }
+
+    @objc private func filmCapture(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { film(url, item.tag == 0 ? .video : .gif) }
     }
 
     private func image(for result: PickResult, padding: CGFloat) async -> CGImage? {
@@ -477,6 +561,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if type == "sent" { received(msg); return }
+        if let id = msg["demoId"] as? String {
+            guard let driver = DemoDriver.current, driver.recorder.id == id else { return }
+            switch type {
+            case "driveAct": driver.act(msg)
+            case "driveProgress": driver.recorder.say(msg["text"] as? String ?? "")
+            case "driven": driven(driver, msg)
+            default: break
+            }
+            return
+        }
         guard let id = msg["commentId"] as? String, let known = Store.shared.comment(id) else { return }
         switch type {
         case "resolved":
@@ -685,7 +779,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 alt.isAlternate = true
                 alt.keyEquivalentModifierMask = .option
                 menu.addItem(item)
-                menu.addItem(alt)
+                if url.pathExtension == "html" {
+                    // A demo has more ways to go.
+                    let sub = NSMenu()
+                    for (i, (title, action)) in [("Open", #selector(openCapture(_:))), ("Copy as video", #selector(filmCapture(_:))),
+                                                 ("Copy as GIF", #selector(filmCapture(_:))), ("Show in Finder", #selector(revealCapture(_:)))].enumerated() {
+                        let s = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                        s.target = self
+                        s.representedObject = url
+                        s.tag = i - 1
+                        sub.addItem(s)
+                    }
+                    item.submenu = sub
+                } else {
+                    menu.addItem(alt)
+                }
             }
         }
 

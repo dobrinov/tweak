@@ -58,10 +58,26 @@ enum Inspector {
             guard frame.width > 40, frame.height > 40 else { return nil }
             let owner = info[kCGWindowOwnerName as String] as? String ?? ""
             // macOS's permission prompts aren't something to comment on.
-            if ["universalAccessAuthWarn", "UserNotificationCenter"].contains(owner) { return nil }
+            if promptOwners.contains(owner) { return nil }
             return ScreenWindow(id: id, pid: pid, frame: frame,
                                 app: info[kCGWindowOwnerName as String] as? String ?? "",
                                 title: info[kCGWindowName as String] as? String ?? "")
+        }
+    }
+
+    /// The processes that ask for permissions and passwords on behalf of macOS.
+    private static let promptOwners: Set<String> = ["universalAccessAuthWarn", "UserNotificationCenter", "SecurityAgent", "coreautha",
+                                                    "CoreServicesUIAgent", "LocalAuthenticationRemoteService", "authorizationhost"]
+
+    /// Where macOS is asking the user something right now, on whatever layer.
+    static func prompts() -> [CGRect] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return list.compactMap { info in
+            guard promptOwners.contains(info[kCGWindowOwnerName as String] as? String ?? ""),
+                  (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
+                  let b = info[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
+            let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            return r.width > 40 && r.height > 40 ? r : nil
         }
     }
 

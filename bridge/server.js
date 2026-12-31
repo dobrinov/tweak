@@ -10,6 +10,7 @@ import { resolveProject, localPort, projectForFolder } from "./project.js";
 import { PLAYGROUND_DIR, ensurePlayground, resetPlayground, servePlayground } from "./playground.js";
 import { runBatch, runRetouch } from "./agent.js";
 import { runDemo, isDemoFolder } from "./demo.js";
+import { DriveEndpoint, runDrive } from "./drive.js";
 import { saveScreenshot, reveal } from "./files.js";
 import { watchFolder } from "./watch.js";
 
@@ -19,6 +20,7 @@ const INSPECTOR = fileURLToPath(new URL("../extension/inspect.js", import.meta.u
 const INSPECT_TIMEOUT = 700;
 const STARTED = Date.now();
 const MAX_OUTCOMES = 500;
+const ACT_TIMEOUT = 45_000; // one action in the Mac app, including waiting for the app to settle
 
 // Pages on your own machine may connect, but only as the dev helper (see helper.js):
 // they can answer "what's here?" and nothing else. Other websites are refused.
@@ -35,9 +37,12 @@ const VERSION = "0.9.0";
 // Ask comments on sites without a project run here: an empty folder, so the agent has no code to read.
 const ASK_FOLDER = path.join(os.tmpdir(), "tweak-ask");
 
-export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch, retouch = runRetouch, demo = runDemo, watch, playground = PLAYGROUND_DIR } = {}) {
-  // Plain HTTP on the same port serves the practice app at /playground/ (GET only, nothing else).
+export function startServer({ port = DEFAULT_PORT, log = console.log, run = runBatch, retouch = runRetouch, demo = runDemo, drive = runDrive, watch, playground = PLAYGROUND_DIR } = {}) {
+  const endpoint = new DriveEndpoint();
+  // Plain HTTP on the same port serves the practice app at /playground/ (GET only),
+  // and the tools of a demo Claude is doing at /drive/<secret>.
   const server = http.createServer((req, res) => {
+    if (endpoint.handle(req, res)) return;
     if (req.method === "GET" && new URL(req.url, "http://localhost").pathname === "/tweak.js") {
       res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
       return res.end(readFileSync(INSPECTOR) + "\n" + readFileSync(HELPER));
@@ -153,7 +158,13 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
     // pid, folder and start time let the Mac app spot a bridge left over from an older build of itself.
     send({ type: "hello", version: VERSION, agent: "Claude Code", pid: process.pid, dir: path.dirname(HELPER), started: STARTED });
     const ping = setInterval(() => send({ type: "ping" }), 20000);
-    ws.on("close", () => clearInterval(ping));
+    // A demo Claude is doing for this app, and the actions it's waiting for. It ends with the connection.
+    let driving = null;
+    const acting = new Map(); // callId -> resolve
+    ws.on("close", () => {
+      clearInterval(ping);
+      driving?.stop();
+    });
 
     ws.on("message", async (raw) => {
       let msg;
@@ -244,6 +255,66 @@ export function startServer({ port = DEFAULT_PORT, log = console.log, run = runB
               },
             });
             running.set(id, { stop: () => runner.stop(), folder: msg.folder });
+            break;
+          }
+          case "driveDemo": {
+            // Claude does the demo itself, from an instruction, while the Mac app records it.
+            const instruction = String(msg.instruction || "").trim();
+            if (!isDemoFolder(msg.folder) || !instruction) {
+              reply({ type: "error", message: instruction ? "That isn't a Tweak demo folder." : "Say what the demo should show." });
+              break;
+            }
+            if (driving) {
+              reply({ type: "error", message: "Claude is already doing a demo." });
+              break;
+            }
+            driving = { stop() {} }; // taken, while its project is looked up
+            let project = null;
+            try {
+              project = msg.url ? await projectFor(msg.url) : null;
+            } catch {}
+            if (ws.readyState !== ws.OPEN) break;
+            const demoId = String(msg.demoId || "");
+            let calls = 0;
+            log(`drive: ${demoId}${project ? ` (reading ${project.folder})` : ""}`);
+            driving = drive({
+              folder: msg.folder,
+              project: project?.folder,
+              instruction,
+              targets: Array.isArray(msg.targets) ? msg.targets : [],
+              url: msg.url,
+              endpoint,
+              base: `http://127.0.0.1:${server.address().port}`,
+              act: (name, args) =>
+                new Promise((resolve) => {
+                  const callId = `${demoId}-${++calls}`;
+                  const done = (r) => {
+                    clearTimeout(timer);
+                    acting.delete(callId);
+                    resolve(r);
+                  };
+                  const timer = setTimeout(() => done({ error: "The app didn't answer in time. Look again." }), ACT_TIMEOUT);
+                  acting.set(callId, done);
+                  send({ type: "driveAct", demoId, callId, name, args });
+                }),
+              onProgress: (text) => send({ type: "driveProgress", demoId, text }),
+              onEnd: (result) => {
+                driving = null;
+                for (const done of [...acting.values()]) done({ error: "The demo was stopped." });
+                log(`driven: ${demoId} ${result.finished ? "finished" : "stopped"}: ${result.summary}`);
+                send({ type: "driven", demoId, ...result });
+              },
+            });
+            reply({ type: "accepted", project });
+            break;
+          }
+          case "driveResult": {
+            acting.get(msg.callId)?.({ text: msg.text, image: msg.image, error: msg.error });
+            break;
+          }
+          case "driveStop": {
+            driving?.stop();
+            reply({ type: "ok" });
             break;
           }
           case "retouch": {

@@ -28,6 +28,25 @@ if (prompt.includes("Turn the recording into the screens")) {
   process.exit(0);
 }
 
+if (prompt.includes("You are giving a demo of the user's app")) {
+  // Let Claude do it: call the tools over MCP the way the CLI does.
+  const { url } = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]).mcpServers.tweak;
+  let id = 0;
+  const rpc = async (method, params) =>
+    (await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) })).json();
+  const call = async (name, input) => {
+    line({ type: "assistant", message: { content: [{ type: "tool_use", name: `mcp__tweak__${name}`, input }] } });
+    return (await rpc("tools/call", { name, arguments: input })).result;
+  };
+  await rpc("initialize", { protocolVersion: "2025-06-18" });
+  await call("look", {});
+  const away = await call("open_url", { url: "https://elsewhere.example/?q=1" });
+  const clicked = await call("click", { element: 1, caption: "Open the invoice" });
+  if (process.env.FAKE_CLAUDE_HANG) await new Promise((r) => setTimeout(r, 60_000));
+  line({ type: "result", subtype: "success", is_error: false, structured_output: { finished: true, title: "Invoices", summary: `${away.isError} · ${clicked.content.map((c) => c.type)}` } });
+  process.exit(0);
+}
+
 const tools = process.argv[process.argv.indexOf("--tools") + 1];
 line({ type: "system", subtype: "init", cwd: process.cwd(), tools });
 line({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: `${process.cwd()}/index.html` } }] } });

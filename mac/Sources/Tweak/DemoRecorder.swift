@@ -30,6 +30,13 @@ final class DemoRecorder {
     private var place: (pid: pid_t, title: String)?
     private var lastWindow: ScreenWindow?
 
+    /// What Claude is asked to show, when it does the demo instead of the user.
+    let instruction: String?
+    /// Claude's caption for the step it's about to take.
+    var caption: String?
+    /// Claude is typing or opening a page, which gets its own step when it's done.
+    private var busy = false
+
     var onChange: (() -> Void)?
     /// The HUD's Finish and Discard buttons.
     var onFinishRequest: (() -> Void)?
@@ -42,8 +49,9 @@ final class DemoRecorder {
         return u
     }
 
-    init(bridge: Bridge, targets: [DemoTarget]) {
+    init(bridge: Bridge, targets: [DemoTarget], instruction: String? = nil) {
         self.bridge = bridge
+        self.instruction = instruction
         self.targets = targets
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyyMMdd-HHmmss"
@@ -55,11 +63,15 @@ final class DemoRecorder {
     // MARK: start and stop
 
     func start() {
-        monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+        monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] e in
+            if DemoDriver.isOurs(e) { return }   // Claude's, recorded before it was made
             let p = Geometry.quartz(NSEvent.mouseLocation)
             self?.click(at: p)
         } as Any)
         monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
+            if DemoDriver.isOurs(e) { return }
+            // Esc takes the mouse and keyboard back from Claude.
+            if DemoDriver.current != nil, Int(e.keyCode) == kVK_Escape { self?.onFinishRequest?(); return }
             let info = (code: Int(e.keyCode), flags: e.modifierFlags, chars: e.characters, plain: e.charactersIgnoringModifiers)
             self?.key(info.code, info.flags, info.chars, info.plain)
         } as Any)
@@ -91,7 +103,7 @@ final class DemoRecorder {
 
     func discard() {
         stopWatching()
-        DemoRecorder.current = nil
+        if DemoRecorder.current === self { DemoRecorder.current = nil }
         try? FileManager.default.removeItem(at: folder)
         onChange?()
     }
@@ -118,7 +130,8 @@ final class DemoRecorder {
 
     /// Writes steps.json and asks the bridge to build the prototype.
     func build(title: String, notes: String) -> [String: Any] {
-        let doc: [String: Any] = ["title": title, "notes": notes, "started": ISO8601DateFormatter().string(from: started), "steps": steps]
+        var doc: [String: Any] = ["title": title, "notes": notes, "started": ISO8601DateFormatter().string(from: started), "steps": steps]
+        if let instruction { doc["instruction"] = instruction }
         if let data = try? JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: folder.appendingPathComponent("steps.json"))
         }
@@ -134,14 +147,16 @@ final class DemoRecorder {
 
     // MARK: events
 
-    private func click(at p: CGPoint) {
+    private func click(at p: CGPoint, on known: AXUIElement? = nil) {
         flushTyping()
+        // Answering macOS isn't part of the demo.
+        if Inspector.prompts().contains(where: { $0.contains(p) }) { return }
         guard let win = Inspector.window(at: p), isTarget(win.pid) else { return }
         var step = base("click", window: win)
         let area = DemoTarget.captureRect(of: win)
         step["point"] = ["x": p.x - area.minX, "y": p.y - area.minY]
         var picked: Picked?
-        if let (el, w) = Inspector.element(at: p) {
+        if let (el, w) = known.map({ ($0, win) }) ?? Inspector.element(at: p) {
             let pk = Inspector.pick(el, window: w)
             picked = pk
             step["element"] = element(pk, in: w)
@@ -233,7 +248,7 @@ final class DemoRecorder {
 
     /// A new page or tab without a click: the front window's title changed.
     private func checkPlace() {
-        guard typing == nil, let w = frontWindow(), isTarget(w.pid) else { return }
+        guard !busy, typing == nil, let w = frontWindow(), isTarget(w.pid) else { return }
         defer { place = (w.pid, w.title) }
         guard let old = place, old.pid == w.pid, old.title != w.title else { return }
         let now = Date().timeIntervalSince(started)
@@ -243,6 +258,65 @@ final class DemoRecorder {
         if let u = pageURL(in: w) { step["url"] = u }
         add(step, window: w)
     }
+
+    // MARK: what Claude does
+
+    // Its steps are recorded before the mouse or key goes down, so the picture always
+    // shows how it looked then, not halfway to the next screen.
+
+    @MainActor
+    func recordClick(at p: CGPoint, on element: AXUIElement?, caption: String?) async {
+        self.caption = caption
+        click(at: p, on: element)
+        await pending.last?.value
+    }
+
+    @MainActor
+    func recordKey(_ code: Int, _ flags: NSEvent.ModifierFlags, caption: String?) async {
+        self.caption = caption
+        key(code, flags, nil, Shortcut.keyName(UInt32(code)))
+        await pending.last?.value
+    }
+
+    /// The field as it is now, then the picture with the text in it.
+    @MainActor
+    func recordTyping(_ text: String, caption: String?, _ type: () async throws -> Void) async throws {
+        flushTyping()
+        var t = startTyping()
+        busy = true
+        defer { busy = false }
+        try await type()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        flushTyping()   // in case the user typed along
+        t.text = text
+        typing = t
+        self.caption = caption
+        flushTyping()
+        await pending.last?.value
+    }
+
+    @MainActor
+    func recordNavigation(caption: String?, _ go: () async throws -> Void) async throws {
+        flushTyping()
+        busy = true
+        defer { busy = false }
+        let from = frontWindow()?.title
+        try await go()
+        guard let w = frontWindow(), isTarget(w.pid) else { return }
+        var step = base("navigate", window: w)
+        if let from { step["from"] = from }
+        if let u = pageURL(in: w) { step["url"] = u }
+        self.caption = caption
+        add(step, window: w)
+        place = (w.pid, w.title)
+        await pending.last?.value
+    }
+
+    /// The bar moves out of the way of a click.
+    func clearHUD(from p: CGPoint) { hud?.clear(p) }
+
+    /// What Claude is doing right now, in the bar.
+    func say(_ text: String) { hud?.say(text) }
 
     // MARK: steps
 
@@ -274,6 +348,8 @@ final class DemoRecorder {
         var s = step
         let n = steps.count + 1
         s["n"] = n
+        if let caption { s["caption"] = caption }
+        caption = nil
         let file = String(format: "step-%02d.png", n)
         s["screenshot"] = file
         let index = steps.count
@@ -387,15 +463,18 @@ final class DemoHUD {
         NSLayoutConstraint.activate([dot.widthAnchor.constraint(equalToConstant: 10), dot.heightAnchor.constraint(equalToConstant: 10)])
         last.lineBreakMode = .byTruncatingTail
         last.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        last.widthAnchor.constraint(lessThanOrEqualToConstant: 300).isActive = true
+        // What Claude says changes all the time: the bar keeps its size.
+        (recorder.instruction == nil ? last.widthAnchor.constraint(lessThanOrEqualToConstant: 300) : last.widthAnchor.constraint(equalToConstant: 300)).isActive = true
         let text = NSStackView(views: [count, last])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 0
+        let driven = recorder.instruction != nil
+        if driven { last.stringValue = "Claude is starting…" }
         let discard = Pill("Discard", style: .secondary, size: .small) { [weak recorder] in
             recorder?.onDiscardRequest?()
         }
-        let finish = Pill("Finish", style: .primary, symbol: "checkmark", size: .small) { [weak recorder] in
+        let finish = Pill(driven ? "Stop" : "Finish", style: .primary, symbol: driven ? "stop.fill" : "checkmark", shortcut: driven ? "esc" : nil, size: .small) { [weak recorder] in
             recorder?.onFinishRequest?()
         }
         let row = NSStackView(views: [dot, text, discard, finish])
@@ -429,8 +508,30 @@ final class DemoHUD {
 
     func update() {
         guard let r = recorder else { return }
-        count.stringValue = "Recording a demo · \(r.count) step\(r.count == 1 ? "" : "s")"
-        if let l = r.lastLabel { last.stringValue = l }
+        let steps = "\(r.count) step\(r.count == 1 ? "" : "s")"
+        count.stringValue = r.instruction == nil ? "Recording a demo · \(steps)" : "Claude is doing the demo · \(steps)"
+        if r.instruction == nil, let l = r.lastLabel { last.stringValue = l }
+    }
+
+    static func renderPreview(to folder: String, bridge: Bridge) {
+        let r = DemoRecorder(bridge: bridge, targets: [], instruction: "create an invoice")
+        let hud = DemoHUD(recorder: r)
+        hud.say("Enter the name of the customer you're billing")
+        if let v = hud.panel.contentView {
+            renderPNG(v, appearance: NSAppearance(named: .darkAqua), to: URL(fileURLWithPath: folder).appendingPathComponent("demo-claude.png"))
+        }
+        hud.close()
+        r.discard()
+    }
+
+    func say(_ text: String) { last.stringValue = text }
+
+    /// To the other end of the screen when it covers a spot that's about to be clicked.
+    func clear(_ p: CGPoint) {
+        let c = Geometry.cocoa(CGRect(origin: p, size: .zero)).origin
+        guard panel.frame.insetBy(dx: -12, dy: -12).contains(c), let vis = panel.screen?.visibleFrame else { return }
+        let top = panel.frame.midY > vis.midY
+        panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: top ? vis.minY + 10 : vis.maxY - panel.frame.height - 10))
     }
 
     func close() { panel.orderOut(nil) }
